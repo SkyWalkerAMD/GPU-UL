@@ -11,7 +11,7 @@ function Get-UpstreamReleaseMetadata {
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{
-        'User-Agent' = 'GPU-UL/0.2.2 (PowerShell)'
+        'User-Agent' = 'GPU-UL/0.2.3 (PowerShell)'
         'Accept'     = 'application/vnd.github+json'
     }
 
@@ -55,16 +55,63 @@ function Invoke-CurlDownload {
     if ($parent -and -not (Test-Path -LiteralPath $parent)) {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
-    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-    if ($curl) {
-        & $curl.Source -fL --retry 3 --connect-timeout 20 -o $Destination $Url
-        if ($LASTEXITCODE -ne 0) {
-            throw "curl.exe failed downloading $Url (exit $LASTEXITCODE)"
+    # Atomic download to unique .part temp file so interrupted runs never leave a partial target file
+    $partPath = "$Destination.part.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    try {
+        $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+        if ($curl) {
+            & $curl.Source -fLsS --retry 3 --connect-timeout 20 -o $partPath $Url
+            if ($LASTEXITCODE -ne 0) {
+                throw "curl.exe failed downloading $Url (exit $LASTEXITCODE)"
+            }
+        } else {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $Url -OutFile $partPath -UseBasicParsing -TimeoutSec 120
         }
-    } else {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -TimeoutSec 120
+        if (-not (Test-Path -LiteralPath $partPath -PathType Leaf)) {
+            throw "Download completed without creating temp file: $partPath"
+        }
+        Move-Item -LiteralPath $partPath -Destination $Destination -Force
+    } finally {
+        if (Test-Path -LiteralPath $partPath -PathType Leaf) {
+            Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+        }
     }
+}
+
+function Invoke-VerifiedCachedDownload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Url,
+        [Parameter(Mandatory = $true)]
+        [string]$Destination,
+        [Parameter(Mandatory = $true)]
+        [string]$ExpectedSha256,
+        [Parameter(Mandatory = $true)]
+        [string]$DisplayName,
+        [switch]$ForceDownload
+    )
+
+    if (-not $ForceDownload -and (Test-Path -LiteralPath $Destination -PathType Leaf)) {
+        $existingSha = ''
+        try {
+            $existingSha = Get-FileSha256Lower -Path $Destination
+        } catch {
+            throw
+        }
+        if ($existingSha -eq $ExpectedSha256.Trim().ToLowerInvariant()) {
+            Write-Host "[sync] OK cached SHA-256 $DisplayName = $existingSha"
+            return $existingSha
+        }
+        Write-Warning "[sync] Cached $DisplayName SHA-256 mismatch (partial/corrupt file); re-downloading ..."
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host "[sync] Downloading $DisplayName ..."
+    Invoke-CurlDownload -Url $Url -Destination $Destination
+    $verifiedSha = Assert-FileSha256 -Path $Destination -ExpectedSha256 $ExpectedSha256
+    Write-Host "[sync] OK SHA-256 $DisplayName = $verifiedSha"
+    return $verifiedSha
 }
 
 function Sync-UpstreamRelease {
@@ -115,32 +162,22 @@ function Sync-UpstreamRelease {
         }
     }
 
-    # 2. Download & verify bundle zip
+    # 2. Download & verify bundle zip (atomic .part download + auto-recover corrupt cache)
     $zipPath = Join-Path $WorkRoot $zipAsset.name
-    if ($ForceDownload -or -not (Test-Path -LiteralPath $zipPath)) {
-        Write-Host "[sync] Downloading $($zipAsset.name) ..."
-        Invoke-CurlDownload -Url $zipAsset.browser_download_url -Destination $zipPath
-    }
     if (-not $expectedMap.ContainsKey($zipAsset.name)) {
         throw "SHA256SUMS file $($sumsAsset.name) has no entry for $($zipAsset.name)."
     }
-    $zipSha = Assert-FileSha256 -Path $zipPath -ExpectedSha256 $expectedMap[$zipAsset.name]
-    Write-Host "[sync] OK SHA-256 $($zipAsset.name) = $zipSha"
+    $zipSha = Invoke-VerifiedCachedDownload -Url $zipAsset.browser_download_url -Destination $zipPath -ExpectedSha256 $expectedMap[$zipAsset.name] -DisplayName $zipAsset.name -ForceDownload:$ForceDownload
 
     # 3. Download & verify ssdiag (if included in release)
     $ssdiagPath = ''
     $ssdiagSha = ''
     if ($ssdiagAsset) {
         $ssdiagPath = Join-Path $relDir $ssdiagAsset.name
-        if ($ForceDownload -or -not (Test-Path -LiteralPath $ssdiagPath)) {
-            Write-Host "[sync] Downloading $($ssdiagAsset.name) ..."
-            Invoke-CurlDownload -Url $ssdiagAsset.browser_download_url -Destination $ssdiagPath
-        }
         if (-not $expectedMap.ContainsKey($ssdiagAsset.name)) {
             throw "SHA256SUMS file $($sumsAsset.name) has no entry for $($ssdiagAsset.name)."
         }
-        $ssdiagSha = Assert-FileSha256 -Path $ssdiagPath -ExpectedSha256 $expectedMap[$ssdiagAsset.name]
-        Write-Host "[sync] OK SHA-256 $($ssdiagAsset.name) = $ssdiagSha"
+        $ssdiagSha = Invoke-VerifiedCachedDownload -Url $ssdiagAsset.browser_download_url -Destination $ssdiagPath -ExpectedSha256 $expectedMap[$ssdiagAsset.name] -DisplayName $ssdiagAsset.name -ForceDownload:$ForceDownload
     }
 
     # 4. Extract zip and verify every inner member against inner SHA256SUMS.txt

@@ -1,7 +1,7 @@
 {
   "gui": {
     "zh": {
-      "WindowTitle": "GPU-UL v0.2.2 — 一键式 GPU 解锁与验收控制台",
+      "WindowTitle": "GPU-UL v0.2.3 — 一键式 GPU 解锁与验收控制台",
       "LangToggle": "Switch to EN",
       "Refresh": "刷新状态",
       "SmartBtn": "一键智能执行",
@@ -48,7 +48,7 @@
       "WizardCancel": "取消"
     },
     "en": {
-      "WindowTitle": "GPU-UL v0.2.2 - One-Click GPU Unlock & Verification Console",
+      "WindowTitle": "GPU-UL v0.2.3 - One-Click GPU Unlock & Verification Console",
       "LangToggle": "切换中文",
       "Refresh": "Refresh",
       "SmartBtn": "Smart One-Click",

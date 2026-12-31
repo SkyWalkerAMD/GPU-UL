@@ -512,7 +512,25 @@ namespace GpuUl
             {
                 if (_proc != null && !_proc.HasExited)
                 {
-                    _proc.Kill();
+                    int pid = _proc.Id;
+                    try
+                    {
+                        ProcessStartInfo tk = new ProcessStartInfo();
+                        tk.FileName = "taskkill.exe";
+                        tk.Arguments = "/PID " + pid + " /T /F";
+                        tk.UseShellExecute = false;
+                        tk.CreateNoWindow = true;
+                        using (Process killer = Process.Start(tk))
+                        {
+                            if (killer != null) killer.WaitForExit(3000);
+                        }
+                    }
+                    catch { }
+                    try
+                    {
+                        if (!_proc.HasExited) _proc.Kill();
+                    }
+                    catch { }
                 }
             }
             catch { }

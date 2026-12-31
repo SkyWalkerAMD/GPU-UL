@@ -77,12 +77,35 @@ function Assert-Administrator {
 function Get-FileSha256Lower {
     param(
         [Parameter(Mandatory = $true)]
-        [string]$Path
+        [string]$Path,
+        [int]$MaxRetries = 6
     )
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "File not found for SHA-256 verification: $Path"
     }
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+
+    $lastErr = $null
+    for ($attempt = 1; $attempt -le $MaxRetries; $attempt++) {
+        $fs = $null
+        $sha = $null
+        try {
+            $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+            $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $hashBytes = $sha.ComputeHash($fs)
+            return ([BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+        } catch [System.IO.IOException] {
+            $lastErr = $_
+            if ($attempt -lt $MaxRetries) {
+                Start-Sleep -Milliseconds (250 * $attempt)
+            }
+        } finally {
+            if ($null -ne $sha) { $sha.Dispose() }
+            if ($null -ne $fs) { $fs.Dispose() }
+        }
+    }
+
+    throw ("Unable to read '$Path' after $MaxRetries attempts (file locked by another process, e.g. leftover curl.exe, archive viewer, or antivirus scan): " + $lastErr.Exception.Message)
 }
 
 function Assert-FileSha256 {

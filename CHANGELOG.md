@@ -2,7 +2,16 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
-## [Unreleased]
+## [0.2.3] - 2026-12-31
+
+### Fixed
+- **File-Lock & Partial-Download Resilience**:
+  - Upgraded `Get-FileSha256Lower` (`lib/Common.ps1`) to open files with `FileShare.ReadWrite | FileShare.Delete` plus automatic backoff retries (up to 6 attempts), preventing `Get-FileHash` failures during Windows Defender / antivirus scans or concurrent read handles, and emitting an actionable error on genuine exclusive locks.
+  - Made `Invoke-CurlDownload` (`lib/ReleaseSync.ps1`) atomic via unique `.part` temp files and `-sS` silent-progress mode, and added `Invoke-VerifiedCachedDownload` to automatically discard and re-download corrupted/partial cached archives instead of stalling on stale partial `.zip` files.
+  - Upgraded `GpuUl.AsyncProcessRunner.Cancel()` (`lib/OneClick.ps1`) to terminate the entire child process tree via `taskkill.exe /PID <pid> /T /F`, ensuring stopping a GUI task never leaves an orphaned `curl.exe` holding a write lock.
+
+### Added
+- **Check 12 Regression Suite (`tests/Run-Tests.ps1`)**: Verifies concurrent `FileShare.ReadWrite` SHA-256 hashing, actionable exclusive-lock error reporting, and process-tree `Cancel()` termination on both Windows PowerShell 5.1 and PowerShell 7.
 
 ### Documentation
 - Expanded both [`README.md`](README.md) and [`README.zh-CN.md`](README.zh-CN.md) with a complete One-Click Guide covering all 3 entrypoints (`GPU-UL.cmd`, `GPU-UL Console.lnk`, `GPU-UL One-Click Reboot Unlock.lnk`), the 5-stage `Smart One-Click` state-machine table, a button-by-button Visual Console reference, and the first-time / daily / upgrade workflows.

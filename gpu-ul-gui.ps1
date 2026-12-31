@@ -63,7 +63,7 @@ function Build-GpuUlGuiForm {
     $form.Controls.Add($header)
 
     $lblBrand = New-Object System.Windows.Forms.Label
-    $lblBrand.Text = 'GPU-UL v0.2.2'
+    $lblBrand.Text = 'GPU-UL v0.2.3'
     $lblBrand.ForeColor = [System.Drawing.Color]::White
     $lblBrand.Font = New-Object System.Drawing.Font('Segoe UI', 13.5, [System.Drawing.FontStyle]::Bold)
     $lblBrand.Location = New-Object System.Drawing.Point(18, 17)

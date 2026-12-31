@@ -463,6 +463,50 @@ Invoke-TestCase 'Check 11 - WinForms GUI smoke test & C# AsyncProcessRunner non-
     }
 }
 
+# Check 12: Share-safe SHA-256 (concurrent FileShare.ReadWrite handle) + Cancel() process-tree termination
+Invoke-TestCase 'Check 12 - Share-safe SHA-256 under concurrent handle & Cancel() tree kill' {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-lockhash-test-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $fsHold = $null
+    $runner = $null
+    try {
+        # 12a. Open file with ReadWrite share (simulating Defender/AV scan) and verify Get-FileSha256Lower succeeds
+        $f = Join-Path $tmp 'sample.bin'
+        [IO.File]::WriteAllBytes($f, [byte[]]@(0x47, 0x50, 0x55, 0x55, 0x4C))
+        $expected = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
+        $fsHold = New-Object System.IO.FileStream($f, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
+        $actual = Get-FileSha256Lower -Path $f
+        Assert-Equal $actual $expected 'Get-FileSha256Lower succeeds while another handle holds FileShare.ReadWrite'
+        $fsHold.Dispose()
+        $fsHold = $null
+
+        # 12b. Exclusive lock (FileShare.None) MUST fail cleanly with actionable message after retries
+        $fsHold = New-Object System.IO.FileStream($f, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $caughtLock = $false
+        try {
+            [void](Get-FileSha256Lower -Path $f -MaxRetries 2)
+        } catch {
+            if ($_.Exception.Message -match 'locked by another process') { $caughtLock = $true }
+        }
+        Assert-True $caughtLock 'exclusive file lock reports actionable error after retries'
+        $fsHold.Dispose()
+        $fsHold = $null
+
+        # 12c. Cancel() terminates sleeping child cleanly
+        $runner = New-GpuUlAsyncProcessRunner
+        $runner.Start('powershell.exe', '-NoProfile -Command "Start-Sleep -Seconds 30"', $RepoRoot)
+        Start-Sleep -Milliseconds 300
+        Assert-True (-not $runner.HasExited) 'child process initially alive'
+        $runner.Cancel()
+        $exited = $runner.WaitForExitDrain(4000)
+        Assert-True ($exited -and $runner.HasExited) 'Cancel() terminated process tree'
+    } finally {
+        if ($null -ne $fsHold) { $fsHold.Dispose() }
+        if ($null -ne $runner) { $runner.Dispose() }
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Check 09 (optional): Live CUDA multi-SM verification
 if ($RunLiveCuda) {
     Invoke-TestCase 'Check 09 - Live zero-Python nvcuda.dll multi-SM compute check' {
