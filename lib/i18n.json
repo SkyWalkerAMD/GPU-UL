@@ -1,7 +1,7 @@
 {
   "gui": {
     "zh": {
-      "WindowTitle": "GPU-UL v0.2.5 — 一键式 GPU 解锁与验收控制台",
+      "WindowTitle": "GPU-UL v0.2.6 — 一键式 GPU 解锁与验收控制台",
       "LangToggle": "Switch to EN",
       "Refresh": "刷新状态",
       "SmartBtn": "一键智能执行",
@@ -13,6 +13,7 @@
       "PartGuideBtn": "磁盘分区向导",
       "AutoTaskOn": "关闭开机自动开核",
       "AutoTaskOff": "启用开机自动开核",
+      "AutoTaskNotNeededBtn": "Turing 无需此项",
       "ShortcutBtn": "生成桌面快捷方式",
       "ClearLogBtn": "清空日志",
       "AutoRunLabel": "UEFI 倒计时:",
@@ -31,7 +32,10 @@
       "NotConfigured": "未配置",
       "NotInstalled": "未安装",
       "InstalledReady": "已启用 (Ready)",
+      "TaskTuringNotNeeded": "无需安装（Turing 在 UEFI 阶段即完成开核）",
+      "TaskTuringInstalledWarn": "已启用（Turing 无需此任务，建议关闭）",
       "ConfirmReboot": "即将确保开机自动开核任务已就绪，并设置一次性 UEFI BootNext（不改动永久默认启动顺序），随后 5 秒内重启电脑进入解锁介质。\n\n是否继续？",
+      "ConfirmRebootTuring": "检测到 Turing 显卡（UEFI 阶段直接完成开核，无需安装 Ada 开机任务）。\n\n即将设置一次性 UEFI BootNext（不改动永久默认启动顺序），随后 5 秒内重启电脑进入解锁介质。是否继续？",
       "ConfirmApplyAR": "将修改本机 config.local.json 的 autoRunSeconds 并重新执行 build -> sign -> deploy 更新目标盘。是否继续？",
       "BusyMsg": "当前已有任务正在执行，可点击红色「停止任务」中止，或等待完成。",
       "StoppedMsg": "[已停止] 用户已中止当前后台任务。",
@@ -48,7 +52,7 @@
       "WizardCancel": "取消"
     },
     "en": {
-      "WindowTitle": "GPU-UL v0.2.5 - One-Click GPU Unlock & Verification Console",
+      "WindowTitle": "GPU-UL v0.2.6 - One-Click GPU Unlock & Verification Console",
       "LangToggle": "切换中文",
       "Refresh": "Refresh",
       "SmartBtn": "Smart One-Click",
@@ -60,6 +64,7 @@
       "PartGuideBtn": "Partition Guide",
       "AutoTaskOn": "Disable Auto-Task",
       "AutoTaskOff": "Enable Auto-Task",
+      "AutoTaskNotNeededBtn": "Not Needed (Turing)",
       "ShortcutBtn": "Desktop Shortcuts",
       "ClearLogBtn": "Clear Log",
       "AutoRunLabel": "UEFI Timer:",
@@ -78,7 +83,10 @@
       "NotConfigured": "Not configured",
       "NotInstalled": "Not installed",
       "InstalledReady": "Enabled (Ready)",
+      "TaskTuringNotNeeded": "Not needed (Turing unlocks in UEFI)",
+      "TaskTuringInstalledWarn": "Enabled (not needed on Turing - safe to disable)",
       "ConfirmReboot": "This will verify the Auto-Unlock Scheduled Task, arm a one-shot UEFI BootNext (permanent BootOrder untouched), and reboot in 5 seconds.\n\nProceed?",
+      "ConfirmRebootTuring": "Turing GPU detected (unlocks directly in UEFI; Ada OS-side Auto-Task is not needed).\n\nArm one-shot UEFI BootNext (permanent BootOrder untouched) and reboot in 5 seconds?",
       "ConfirmApplyAR": "Update autoRunSeconds in config.local.json and run build -> sign -> deploy to target drive?",
       "BusyMsg": "A background task is currently running. Click Stop to abort it or wait for completion.",
       "StoppedMsg": "[STOPPED] Background task cancelled by user.",
@@ -115,8 +123,12 @@
     "AlreadyUnlocked": {
       "TitleEnFmt": "GPU Unlocked ({0} SMs / {1} CUDA Live)",
       "TitleZhFmt": "已处于满血解锁状态（{0} SM / {1} CUDA）",
+      "TitleEnNoCuda": "GPU Unlocked (Turing UEFI Active)",
+      "TitleZhNoCuda": "已处于解锁状态（Turing UEFI 已生效）",
       "DetailEn": "All UEFI gates and expanded SM count are active on this boot. Click to re-run CUDA verification.",
       "DetailZh": "本次引导的 UEFI 五门禁与扩展 SM 均已生效，可直接运行独立 CUDA 全 SM 算力复核。",
+      "DetailEnTuring": "Turing UEFI unlock is active on this boot (no OS-side OVR race required). Click to run independent CUDA verification.",
+      "DetailZhTuring": "检测到本次引导的 Turing UEFI 解锁已生效（无需 OS 侧 OVR 竞态），可直接运行独立 CUDA 全 SM 算力验收。",
       "ButtonEn": "Smart One-Click (Verify)",
       "ButtonZh": "一键智能执行 (CUDA验收)"
     },
@@ -133,6 +145,8 @@
       "TitleZh": "当前为常规开机 —— 可一键重启进入解锁",
       "DetailEn": "Signed unlock media is ready. Arm one-shot UEFI BootNext (leaves default BootOrder untouched) and reboot.",
       "DetailZh": "已签名解锁介质就绪。将确认自动开核任务已启用，设置一次性 BootNext 后重启（不改动永久启动顺序）。",
+      "DetailEnTuring": "Signed unlock media is ready. Arm one-shot UEFI BootNext and reboot to unlock directly in UEFI (no Ada Auto-Task needed).",
+      "DetailZhTuring": "已签名解锁介质就绪。将设置一次性 BootNext 重启并在 UEFI 阶段直接完成 Turing 解锁（无需 Ada 开机任务）。",
       "ButtonEn": "Smart One-Click (Reboot)",
       "ButtonZh": "一键智能执行 (重启解锁)"
     }

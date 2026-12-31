@@ -63,7 +63,7 @@ function Build-GpuUlGuiForm {
     $form.Controls.Add($header)
 
     $lblBrand = New-Object System.Windows.Forms.Label
-    $lblBrand.Text = 'GPU-UL v0.2.5'
+    $lblBrand.Text = 'GPU-UL v0.2.6'
     $lblBrand.ForeColor = [System.Drawing.Color]::White
     $lblBrand.Font = New-Object System.Drawing.Font('Segoe UI', 13.5, [System.Drawing.FontStyle]::Bold)
     $lblBrand.Location = New-Object System.Drawing.Point(18, 17)
@@ -332,8 +332,22 @@ function Render-Snapshot {
     $ui.LblVals['Media'].Text = $mediaTxt
 
     $ui.LblVals['Audit'].Text = if ($Snap.LoaderLogExists) { $Snap.LoaderLogSummary } else { '(no loader.log on target)' }
-    $ui.LblVals['Task'].Text = if ($Snap.AutoTaskInstalled) { Get-UiText 'InstalledReady' } else { Get-UiText 'NotInstalled' }
-    $ui.BtnAutoTask.Text = if ($Snap.AutoTaskInstalled) { Get-UiText 'AutoTaskOn' } else { Get-UiText 'AutoTaskOff' }
+    $isTuring = [bool]($Snap.PSObject.Properties.Match('IsTuringGpu').Count -gt 0 -and $Snap.IsTuringGpu)
+    if ($isTuring) {
+        if ($Snap.AutoTaskInstalled) {
+            $ui.LblVals['Task'].Text = Get-UiText 'TaskTuringInstalledWarn'
+            $ui.BtnAutoTask.Text = Get-UiText 'AutoTaskOn'
+            $ui.BtnAutoTask.Enabled = ($null -eq $script:ActiveRunner)
+        } else {
+            $ui.LblVals['Task'].Text = Get-UiText 'TaskTuringNotNeeded'
+            $ui.BtnAutoTask.Text = Get-UiText 'AutoTaskNotNeededBtn'
+            $ui.BtnAutoTask.Enabled = $false
+        }
+    } else {
+        $ui.LblVals['Task'].Text = if ($Snap.AutoTaskInstalled) { Get-UiText 'InstalledReady' } else { Get-UiText 'NotInstalled' }
+        $ui.BtnAutoTask.Text = if ($Snap.AutoTaskInstalled) { Get-UiText 'AutoTaskOn' } else { Get-UiText 'AutoTaskOff' }
+        $ui.BtnAutoTask.Enabled = ($null -eq $script:ActiveRunner)
+    }
 
     $planTitle = if ($script:CurrentLang -eq 'zh') { $Plan.TitleZh } else { $Plan.TitleEn }
     $planBtn = if ($script:CurrentLang -eq 'zh') { $Plan.ButtonZh } else { $Plan.ButtonEn }
@@ -370,6 +384,9 @@ function Set-UiButtonsEnabled {
     param([bool]$Enabled)
     foreach ($b in @($ui.BtnSmart, $ui.BtnReboot, $ui.BtnUpgrade, $ui.BtnVerify, $ui.BtnWizard, $ui.BtnPartGuide, $ui.BtnAutoTask, $ui.BtnShortcut, $ui.BtnApplyAR, $ui.BtnRefresh)) {
         $b.Enabled = $Enabled
+    }
+    if ($Enabled -and $script:LastSnapshot -and ($script:LastSnapshot.PSObject.Properties.Match('IsTuringGpu').Count -gt 0) -and $script:LastSnapshot.IsTuringGpu -and (-not $script:LastSnapshot.AutoTaskInstalled)) {
+        $ui.BtnAutoTask.Enabled = $false
     }
     $ui.BtnStop.Enabled = (-not $Enabled)
 }
@@ -610,7 +627,9 @@ $ui.BtnApplyAR.Add_Click({
 })
 
 $ui.BtnReboot.Add_Click({
-    $ans = [System.Windows.Forms.MessageBox]::Show((Get-UiText 'ConfirmReboot'), 'GPU-UL', 'YesNo', 'Warning')
+    $isTuring = ($script:LastSnapshot -and ($script:LastSnapshot.PSObject.Properties.Match('IsTuringGpu').Count -gt 0) -and $script:LastSnapshot.IsTuringGpu)
+    $promptKey = if ($isTuring) { 'ConfirmRebootTuring' } else { 'ConfirmReboot' }
+    $ans = [System.Windows.Forms.MessageBox]::Show((Get-UiText $promptKey), 'GPU-UL', 'YesNo', 'Warning')
     if ($ans -ne 'Yes') { return }
     Start-GuiCliProcess -CliArguments 'oneclick -RebootUnlock' -RequireElevation
 })
@@ -623,7 +642,9 @@ $ui.BtnSmart.Add_Click({
         'UnlockNow'       { Start-GuiCliProcess -CliArguments 'unlock' -RequireElevation }
         'AlreadyUnlocked' { Start-GuiCliProcess -CliArguments 'verify' }
         'RebootToUnlock'  {
-            $ans = [System.Windows.Forms.MessageBox]::Show((Get-UiText 'ConfirmReboot'), 'GPU-UL', 'YesNo', 'Warning')
+            $isTuring = ($script:LastSnapshot -and ($script:LastSnapshot.PSObject.Properties.Match('IsTuringGpu').Count -gt 0) -and $script:LastSnapshot.IsTuringGpu)
+            $promptKey = if ($isTuring) { 'ConfirmRebootTuring' } else { 'ConfirmReboot' }
+            $ans = [System.Windows.Forms.MessageBox]::Show((Get-UiText $promptKey), 'GPU-UL', 'YesNo', 'Warning')
             if ($ans -eq 'Yes') {
                 Start-GuiCliProcess -CliArguments 'oneclick -RebootUnlock' -RequireElevation
             }
@@ -644,7 +665,7 @@ Apply-Localization
 if ($SmokeTest) {
     $mockSnap = [pscustomobject]@{
         ConfigPresent = $true; WorkRoot = 'E:\work'; TargetDrive = 'Z:'; ExpectedUnlockedSMs = 78
-        AutoRunSeconds = 0; ActiveRelease = 'v2.3.0-rc7'; SsdiagName = 'ssdiag-0.9.14.exe'
+        AutoRunSeconds = 0; IsTuringGpu = $false; ActiveRelease = 'v2.3.0-rc7'; SsdiagName = 'ssdiag-0.9.14.exe'
         TargetEfiExists = $true; TargetEfiSigner = 'CN=TEST'; TargetEfiSha256 = '0123456789abcdef'
         LoaderLogExists = $true; LoaderLogPassed = $true; LoaderLogSummary = 'PASS (v2.3.0-rc7)'
         AutoTaskInstalled = $true; LiveGpuName = 'NVIDIA GeForce RTX 4080'; LiveDriverVersion = '621.47'
@@ -659,12 +680,28 @@ if ($SmokeTest) {
     $script:CurrentLang = 'zh'
     Apply-Localization
     $zhTitle = $ui.Form.Text
+
+    $turingSnap = [pscustomobject]@{
+        ConfigPresent = $true; WorkRoot = 'E:\work'; TargetDrive = 'Z:'; ExpectedUnlockedSMs = 0
+        AutoRunSeconds = 0; IsTuringGpu = $true; ActiveRelease = 'v2.3.0-rc7'; SsdiagName = 'ssdiag-0.9.14.exe'
+        TargetEfiExists = $true; TargetEfiSigner = 'CN=TEST'; TargetEfiSha256 = '0123456789abcdef'
+        LoaderLogExists = $true; LoaderLogPassed = $true; LoaderLogSummary = 'PASS (v2.3.0-rc7, Turing)'
+        AutoTaskInstalled = $false; LiveGpuName = 'NVIDIA GeForce RTX 2080'; LiveDriverVersion = '560.94'
+        LiveCudaSMs = 48; LiveCudaCores = 3072
+    }
+    $turingPlan = Resolve-OneClickPlan -Snapshot $turingSnap
+    Render-Snapshot -Snap $turingSnap -Plan $turingPlan
+    $turingBtnDisabled = (-not $ui.BtnAutoTask.Enabled)
+
     $ui.Form.Dispose()
     $timer.Dispose()
     if (-not $enTitle -or -not $zhTitle -or $enTitle -eq $zhTitle) {
         throw "GUI localization smoke test failed: en='$enTitle' zh='$zhTitle'"
     }
-    Write-Output "[PASS] GPU-UL WinForms GUI smoke test passed (EN & ZH rendered and disposed cleanly)"
+    if (-not $turingBtnDisabled -or $turingPlan.Stage -ne 'AlreadyUnlocked') {
+        throw "GUI Turing smoke check failed: Stage=$($turingPlan.Stage) BtnAutoTaskDisabled=$turingBtnDisabled"
+    }
+    Write-Output "[PASS] GPU-UL WinForms GUI smoke test passed (EN & ZH + Turing awareness verified)"
     exit 0
 }
 

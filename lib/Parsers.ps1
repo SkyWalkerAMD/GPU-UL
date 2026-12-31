@@ -11,6 +11,8 @@ function Parse-SsdiagOutput {
     $result = [pscustomobject]@{
         SsdiagVersion        = ''
         GpuName              = ''
+        GpuFamily            = ''
+        IsTuring             = $false
         PciId                = ''
         DeviceIdSuffix       = ''
         Subsys               = ''
@@ -21,6 +23,7 @@ function Parse-SsdiagOutput {
         Hvci                 = ''
         SdevTable            = ''
         FeatPlmOpen          = $false
+        FeatPlmAddress       = '0x00823804'
         XvePlmOpen           = $false
         ReconfigPlmOpen      = $false
         QuadroActive         = $false
@@ -46,6 +49,10 @@ function Parse-SsdiagOutput {
         RecommendedGpcArgs   = @()
     }
 
+    $featAmpAdaOpen = $false
+    $featTuringOpen = $false
+    $verdictFamily = ''
+
     foreach ($line in $lines) {
         if (-not $result.SsdiagVersion -and $line -match 'ssdiag inventory v([0-9][0-9A-Za-z._-]*)') {
             $result.SsdiagVersion = $matches[1]
@@ -58,6 +65,9 @@ function Parse-SsdiagOutput {
             $result.DeviceIdSuffix = $matches[2].ToLowerInvariant()
             $result.Subsys = $matches[3].ToLowerInvariant()
             $result.Bdf = $matches[4]
+        }
+        if (-not $result.GpuFamily -and $line -match 'GPU\s+1\s+family:\s*([^\s(]+)') {
+            $result.GpuFamily = $matches[1].Trim().ToLowerInvariant()
         }
         if ($line -match 'GPU\s+1\s+VBIOS:\s*([^\s(]+)') {
             $result.Vbios = $matches[1]
@@ -75,7 +85,10 @@ function Parse-SsdiagOutput {
             $result.SdevTable = $matches[1]
         }
         if ($line -match '0x00823804=\s*0xffffffff') {
-            $result.FeatPlmOpen = $true
+            $featAmpAdaOpen = $true
+        }
+        if ($line -match '0x00409650=\s*0xffffffff') {
+            $featTuringOpen = $true
         }
         if ($line -match '0x00088ff4=\s*0xffffffff') {
             $result.XvePlmOpen = $true
@@ -83,14 +96,15 @@ function Parse-SsdiagOutput {
         if ($line -match '0x008200d8=\s*0xffffffff') {
             $result.ReconfigPlmOpen = $true
         }
-        if ($line -match 'READOUT_0\s+0x00823814=0x00000300\b.*\(QUADRO\)') {
+        if ($line -match 'READOUT_0\s+0x00(?:823814|409660)=0x[0-9a-fA-F]+\b.*\(QUADRO\)') {
             $result.QuadroActive = $true
         }
         if ($line -match 'CANARY_A/B.*->\s*intact' -or $line -match '^CANARY:\s*intact') {
             $result.CanaryIntact = $true
         }
-        if ($line -match '^VERDICT\s+\[[^\]]+\]:\s*(.+)$') {
-            $result.Verdict = $matches[1].Trim()
+        if ($line -match '^VERDICT\s+\[([^\]]+)\]:\s*(.+)$') {
+            $verdictFamily = $matches[1].Trim().ToLowerInvariant()
+            $result.Verdict = $matches[2].Trim()
         }
         if ($line -match 'TPC die:\s*(\S+)') {
             $result.DieName = $matches[1]
@@ -130,7 +144,15 @@ function Parse-SsdiagOutput {
         }
     }
 
-    $isTuring = ($result.DieName -match '^TU1[01]')
+    $isTuring = (Test-NvidiaTuringGpu -DeviceId $result.DeviceIdSuffix -DieName $result.DieName -GpuName $result.GpuName -GpuFamily $result.GpuFamily) -or ($verdictFamily -eq 'turing')
+    $result.IsTuring = $isTuring
+    if ($isTuring) {
+        $result.FeatPlmOpen = $featTuringOpen
+        $result.FeatPlmAddress = '0x00409650'
+    } else {
+        $result.FeatPlmOpen = ($featAmpAdaOpen -or ($featTuringOpen -and -not $result.DieName -and -not $result.GpuFamily))
+        $result.FeatPlmAddress = if ($featTuringOpen -and -not $featAmpAdaOpen) { '0x00409650' } else { '0x00823804' }
+    }
     $result.CoresPerSm = if ($isTuring) { 64 } else { 128 }
     $result.RecoverableTpcs = $result.ReconfCuts.Count
     $result.RecoverableSms = $result.RecoverableTpcs * 2
@@ -181,18 +203,23 @@ function Test-LoaderLog {
         $version = $matches[1]
     }
 
+    $isTuringLog = ($Text -match '\(Turing 0x4096xx block\)' -or $Text -match 'TX-tu10x:' -or $Text -match 'HANDOFF-OUT:.*tu10x:unlock=true')
+    $family = if ($isTuringLog) { 'turing' } else { 'ada/ampere' }
+
     $timedOut = ($Text -match 'CONFIRM:\s*30s timeout' -or $Text -match 'ABORT to Windows,\s*NOTHING was unlocked')
     $stopped = ($Text -match 'TX:\s*transaction failed' -or $Text -match '\bSTOP\b' -or $Text -match 'INI-REFUSED' -or $Text -match '\bREFUSED\b')
 
-    $hasFeatPlm = ($Text -match 'FEAT_PLM=0xffffffff')
+    $hasFeatPlm = ($Text -match 'FEAT_PLM=0xffffffff' -or $Text -match 'tu10x:\s*plm=0xffffffff')
     $hasXvePlm = ($Text -match 'XVE_PLM(?:\(0x88ff4\))?=0xffffffff')
     $hasReconfigPlm = ($Text -match 'RECONFIG_PLM(?:\(0x8200d8\))?=0xffffffff')
     $hasMailbox = ($Text -match 'SEC2 MAILBOX0=0x67b00001')
-    $hasSelectors = ($Text -match 'SELECTOR RESULT:\s*SS0=0x88888888\s+SS1=0x8\b')
+    $hasSelectors = ($Text -match 'SELECTOR RESULT:\s*SS0=0x88888888\s+SS1=0x8\b' -or $Text -match 'tu10x:.*ss0=0x88888888\s+ss1=0x00000008')
     $hasCanary = ($Text -match 'CANARY=intact\(0x0164c0de/0x0165cafe\)' -or $Text -match 'CANARY-SET:.*readback ok')
-    $hasHandoff = ($Text -match 'HANDOFF-OUT:.*ss0_unlock=true\s+ss1_unlock=true\s+plm_open=true')
+    $hasAdaHandoff = ($Text -match 'HANDOFF-OUT:.*ss0_unlock=true\s+ss1_unlock=true\s+plm_open=true')
+    $hasTuringHandoff = ($Text -match 'HANDOFF-OUT:.*tu10x:unlock=true')
+    $hasHandoff = if ($isTuringLog) { $hasTuringHandoff } else { $hasAdaHandoff }
     $hasChain = ($Text -match 'CHAIN-BOUNDARY:\s*StartImage enter')
-    $hasQuadro = ($Text -match 'SELECTOR RESULT:\s*QUADRO\s+0x823808=0x03900888')
+    $hasQuadro = ($Text -match 'SELECTOR RESULT:\s*QUADRO\s+0x(?:823808|409654)=0x03900888' -or $Text -match 'NO-FLR:\s*QUADRO=0x03900888')
 
     $timestampOk = $true
     $skewSeconds = $null
@@ -212,17 +239,26 @@ function Test-LoaderLog {
     if ($stopped) {
         $reasons += 'Loader recorded a transaction failure, STOP, or REFUSED gate.'
     }
-    if (-not $hasFeatPlm) { $reasons += 'Missing FEAT_PLM=0xffffffff.' }
-    if (-not $hasMailbox) { $reasons += 'Missing SEC2 MAILBOX0=0x67b00001.' }
-    if (-not $hasSelectors) { $reasons += 'Missing SELECTOR RESULT: SS0=0x88888888 SS1=0x8.' }
-    if ($RequireAdaThreeGates) {
-        if (-not $hasXvePlm) { $reasons += 'Missing XVE_PLM=0xffffffff (v2.3.0-rc6+ 3-gate check).' }
-        if (-not $hasReconfigPlm) { $reasons += 'Missing RECONFIG_PLM=0xffffffff (required for Ada OVR).' }
+
+    if ($isTuringLog) {
+        if (-not $hasFeatPlm -and -not $hasTuringHandoff) { $reasons += 'Missing Turing FEAT_PLM=0xffffffff (0x409650).' }
+        if (-not $hasSelectors) { $reasons += 'Missing Turing SELECTOR RESULT: SS0=0x88888888 SS1=0x8.' }
+        if (-not $hasTuringHandoff) { $reasons += 'Missing Turing HANDOFF-OUT unlock confirmation (tu10x:unlock=true).' }
+    } else {
+        if (-not $hasFeatPlm) { $reasons += 'Missing FEAT_PLM=0xffffffff.' }
+        if (-not $hasMailbox) { $reasons += 'Missing SEC2 MAILBOX0=0x67b00001.' }
+        if (-not $hasSelectors) { $reasons += 'Missing SELECTOR RESULT: SS0=0x88888888 SS1=0x8.' }
+        if ($RequireAdaThreeGates) {
+            if (-not $hasXvePlm) { $reasons += 'Missing XVE_PLM=0xffffffff (v2.3.0-rc6+ 3-gate check).' }
+            if (-not $hasReconfigPlm) { $reasons += 'Missing RECONFIG_PLM=0xffffffff (required for Ada OVR).' }
+        }
+        if (-not $hasHandoff) { $reasons += 'Missing HANDOFF-OUT unlock triad (ss0_unlock=true ss1_unlock=true plm_open=true).' }
     }
-    if (-not $hasHandoff) { $reasons += 'Missing HANDOFF-OUT unlock triad (ss0_unlock=true ss1_unlock=true plm_open=true).' }
 
     return [pscustomobject]@{
         Passed         = ($reasons.Count -eq 0)
+        Family         = $family
+        IsTuring       = $isTuringLog
         Version        = $version
         TimestampOk    = $timestampOk
         SkewSeconds    = $skewSeconds

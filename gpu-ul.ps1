@@ -151,9 +151,13 @@ function Invoke-AuditStep {
     Write-Host "=== UEFI loader.log Gate Audit ==="
     Write-Host "  Log file     : $logPath ($($item.Length) B, $($item.LastWriteTime))"
     Write-Host "  Boot time    : $bootTime"
-    Write-Host "  Version      : $($res.Version)"
+    Write-Host "  Version      : $($res.Version) | Family: $($res.Family)"
     Write-Host "  Archived     : $(Join-Path $logDir $arcName)"
-    Write-Host ("  Gates        : FEAT={0} XVE={1} RECONF={2} MBOX={3} SS={4} CANARY={5} QUADRO={6} HANDOFF={7}" -f $res.FeatPlmOpen, $res.XvePlmOpen, $res.ReconfigPlm, $res.MailboxOk, $res.SelectorsOk, $res.CanaryIntact, $res.QuadroActive, $res.HandoffOk)
+    if ($res.IsTuring) {
+        Write-Host ("  Gates        : FEAT(0x409650)={0} SS={1} CANARY={2} QUADRO={3} HANDOFF(tu10x)={4}" -f $res.FeatPlmOpen, $res.SelectorsOk, $res.CanaryIntact, $res.QuadroActive, $res.HandoffOk)
+    } else {
+        Write-Host ("  Gates        : FEAT={0} XVE={1} RECONF={2} MBOX={3} SS={4} CANARY={5} QUADRO={6} HANDOFF={7}" -f $res.FeatPlmOpen, $res.XvePlmOpen, $res.ReconfigPlm, $res.MailboxOk, $res.SelectorsOk, $res.CanaryIntact, $res.QuadroActive, $res.HandoffOk)
+    }
     if ($res.Passed) {
         Write-Host "  VERDICT      : PASS (all UEFI gates green)"
     } else {
@@ -238,10 +242,14 @@ switch ($Command) {
         Write-Host "  Driver / VBIOS: $($parsed.Driver) | VBIOS $($parsed.Vbios)"
         Write-Host "  Platform      : SecureBoot=$($parsed.SecureBoot) HVCI=$($parsed.Hvci) SDEV=$($parsed.SdevTable)"
         if ($parsed.ActiveSms -gt 0) {
-            Write-Host ("  Gates         : FEAT_PLM={0} XVE_PLM={1} RECONFIG_PLM={2} QUADRO={3} CANARY={4}" -f $parsed.FeatPlmOpen, $parsed.XvePlmOpen, $parsed.ReconfigPlmOpen, $parsed.QuadroActive, $parsed.CanaryIntact)
+            if ($parsed.IsTuring) {
+                Write-Host ("  Gates         : FEAT_PLM({0})={1} QUADRO={2} CANARY={3}" -f $parsed.FeatPlmAddress, $parsed.FeatPlmOpen, $parsed.QuadroActive, $parsed.CanaryIntact)
+            } else {
+                Write-Host ("  Gates         : FEAT_PLM={0} XVE_PLM={1} RECONFIG_PLM={2} QUADRO={3} CANARY={4}" -f $parsed.FeatPlmOpen, $parsed.XvePlmOpen, $parsed.ReconfigPlmOpen, $parsed.QuadroActive, $parsed.CanaryIntact)
+            }
             Write-Host ("  Current TPC/SM: {0}/{1} TPC = {2}/{3} SM (GR sum={4})" -f $parsed.ActiveTpcs, $parsed.FullDieTpcs, $parsed.ActiveSms, $parsed.FullDieSms, $parsed.GrUnitTpcSum)
             Write-Host ("  Cuts          : [REC]={0} ({1}) | [OFF]={2} ({3}) | [DEF]={4}" -f $parsed.ReconfCuts.Count, (($parsed.ReconfCuts | ForEach-Object { $_.Name }) -join ','), $parsed.OffCuts.Count, (($parsed.OffCuts | ForEach-Object { $_.Name }) -join ','), $parsed.DefCuts.Count)
-            if ($parsed.DieName -match '^TU1[01]') {
+            if ($parsed.IsTuring) {
                 Write-Host ("  Turing Unlock : up to {0} SM ({1} CUDA cores, +{2} SM via tx.ini tpc_unlock = all-off)" -f $parsed.MaxUnlockSms, $parsed.MaxUnlockCuda, ($parsed.TuringOffTpcs * 2))
             } else {
                 Write-Host ("  OVR Potential : up to {0} SM ({1} CUDA cores, +{2} SM)" -f $parsed.MaxOvrSms, $parsed.MaxOvrCuda, $parsed.RecoverableSms)
@@ -333,6 +341,10 @@ switch ($Command) {
         $preParsed = Parse-SsdiagOutput -Text $preText
 
         Write-Host ("      GPU=$($preParsed.GpuName) ($($preParsed.PciId)) | FEAT=$($preParsed.FeatPlmOpen) XVE=$($preParsed.XvePlmOpen) RECONFIG=$($preParsed.ReconfigPlmOpen)")
+        if ($preParsed.IsTuring) {
+            Write-Host "[unlock] Turing GPU detected ($($preParsed.DieName)): TPC/SM unlock completes directly in UEFI via tx.ini (tpc_unlock = all-off); OS-side Ada OVR race is not needed."
+            exit 0
+        }
         if (-not $preParsed.ReconfigPlmOpen) {
             if ($AutoTask) {
                 Write-Host "[unlock] AutoTask: RECONFIG_PLM is closed (normal boot); exiting silently with zero writes."
@@ -498,13 +510,19 @@ switch ($Command) {
 
         if ($RebootUnlock) {
             Assert-Administrator -ActionName 'one-click UEFI BootNext reboot unlock'
+            $discQuick = Get-GpuUlSystemDiscovery -RepoRoot $RepoRoot
+            $isTuringHost = Test-NvidiaTuringGpu -DeviceId $(if ($effDeviceId) { $effDeviceId } else { $discQuick.DeviceId }) -GpuName $discQuick.GpuName
             if (-not $SkipAutoTaskInstall) {
-                $tStatus = Get-GpuUlAutoTaskStatus
-                if (-not $tStatus.Installed) {
-                    Write-Host "[oneclick] Auto-unlock task not installed; installing GPU-UL-AutoUnlock first ..."
-                    Register-GpuUlAutoTask -RepoRoot $RepoRoot -DelaySeconds $effTaskDelay -ConfigPath $ConfigPath
+                if ($isTuringHost) {
+                    Write-Host "[oneclick] Turing GPU detected: SM unlock completes in UEFI (tx.ini); skipping Ada OS-side AutoTask install."
                 } else {
-                    Write-Host "[oneclick] Auto-unlock task already active ($($tStatus.State))."
+                    $tStatus = Get-GpuUlAutoTaskStatus
+                    if (-not $tStatus.Installed) {
+                        Write-Host "[oneclick] Auto-unlock task not installed; installing GPU-UL-AutoUnlock first ..."
+                        Register-GpuUlAutoTask -RepoRoot $RepoRoot -DelaySeconds $effTaskDelay -ConfigPath $ConfigPath
+                    } else {
+                        Write-Host "[oneclick] Auto-unlock task already active ($($tStatus.State))."
+                    }
                 }
             }
 

@@ -61,6 +61,31 @@ function Get-GpuUlConfig {
     return $cfg
 }
 
+function Test-NvidiaTuringGpu {
+    param(
+        [string]$DeviceId = '',
+        [string]$DieName = '',
+        [string]$GpuName = '',
+        [string]$GpuFamily = '',
+        [int]$ComputeMajor = 0,
+        [int]$ComputeMinor = 0
+    )
+
+    if ($ComputeMajor -eq 7 -and $ComputeMinor -eq 5) { return $true }
+    if ($DieName -match '^TU1[01]') { return $true }
+    if ($GpuFamily -match '^tu1[01]x') { return $true }
+    if ($DeviceId -match '^(?:10de:)?([0-9a-fA-F]{4})$') {
+        $dev = [Convert]::ToInt32($matches[1], 16)
+        if (($dev -ge 0x1E02 -and $dev -le 0x1FFF) -or ($dev -ge 0x2182 -and $dev -le 0x21D1)) {
+            return $true
+        }
+    }
+    if ($GpuName -match '(?i)\b(RTX\s*20\d0|GTX\s*16\d0|Quadro\s*RTX\s*[34568]000|TITAN\s*RTX|Tesla\s*T4|CMP\s*[345]0HX)\b') {
+        return $true
+    }
+    return $false
+}
+
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)

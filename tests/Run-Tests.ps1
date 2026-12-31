@@ -640,6 +640,74 @@ description             GPU-UL NVUNLOCK
     }
 }
 
+# Check 15: Turing (TU10x/TU11x) FEAT_PLM (0x409650), Quadro (0x409660), loader.log audit, and OneClick awareness
+Invoke-TestCase 'Check 15 - Turing FEAT_PLM (0x409650), loader.log tu10x audit, and OneClick Turing state' {
+    # 15a. Test-NvidiaTuringGpu discrimination
+    Assert-True (Test-NvidiaTuringGpu -DeviceId '1e82') '1e82 (RTX 2080) is Turing'
+    Assert-True (Test-NvidiaTuringGpu -DeviceId '2184') '2184 (GTX 1660) is Turing'
+    Assert-True (Test-NvidiaTuringGpu -ComputeMajor 7 -ComputeMinor 5) 'sm_75 is Turing'
+    Assert-True (Test-NvidiaTuringGpu -DieName 'TU104') 'TU104 is Turing'
+    Assert-True (-not (Test-NvidiaTuringGpu -DeviceId '2704' -DieName 'AD103' -GpuName 'NVIDIA GeForce RTX 4080' -ComputeMajor 8 -ComputeMinor 9)) 'RTX 4080 is NOT Turing'
+    Assert-True (-not (Test-NvidiaTuringGpu -DeviceId '2520' -DieName 'GA106' -GpuName 'NVIDIA GeForce RTX 3060 Laptop GPU' -ComputeMajor 8 -ComputeMinor 6)) 'RTX 3060 Laptop is NOT Turing'
+
+    # 15b. Turing ssdiag unlocked output (0x00409650 OPEN, 0x00823804 badf5040, Quadro 0x00409660=0x000003c0)
+    $turingScan = @"
+===== ssdiag inventory v0.9.14 (read-only; no admin, no driver) =====
+GPU 1: NVIDIA GeForce RTX 2080
+GPU 1 PCI: 10de:1e82 SUBSYS 37c11458 BDF 01:00.0
+GPU 1 family: tu10x (Turing) - IN-SCOPE (unlock transaction family)
+CANARY_A/B (loader-written)  = 0x0164c0de/0x0165cafe -> intact
+  turing 0x4096xx      PLM       0x00409650= 0xffffffff (OPEN)
+  0x823xxx amp/ada/gb  PLM       0x00823804= 0xbadf5040 (closed (non-standard))
+  QUADRO 0x00409654=0x03900888 [request: smooth=QUADRO(ovr=ON)]  READOUT_0 0x00409660=0x000003c0 [smooth=QUADRO] (QUADRO)
+  GR_UNIT_TPC sum=24 (readable 6/6 GPCs)  STATUS_OPT_TPC_GPC active=24/24 (MATCH)
+  TPC die: TU104 (PMC_BOOT_0=0x164000a1)
+  total: 24/24 TPC active = 48/48 SM
+VERDICT [turing]: UNLOCKED (override values live)
+"@
+    $tp = Parse-SsdiagOutput -Text $turingScan
+    Assert-True $tp.IsTuring 'Turing scan detected'
+    Assert-True $tp.FeatPlmOpen 'Turing FEAT_PLM (0x00409650) open'
+    Assert-Equal $tp.FeatPlmAddress '0x00409650' 'Turing FEAT_PLM address'
+    Assert-True $tp.QuadroActive 'Turing QUADRO readout (0x00409660) detected'
+    Assert-True $tp.CanaryIntact 'Turing Canary intact'
+    Assert-Equal $tp.ActiveSms 48 'TU104 48 SMs unlocked'
+    Assert-Equal $tp.MaxUnlockCuda 3072 'TU104 3072 CUDA'
+
+    # 15c. Turing loader.log audit (passes without Ada MAILBOX0/XVE_PLM/RECONFIG_PLM; fails on missing tu10x:unlock=true or timeout)
+    $now = Get-Date
+    $turingLog = @"
+[108ms] INFO : loader::logging: nv-uefi-unlocker v2.3.0-rc7
+[2400ms] INFO : loader::keywait: CONFIRM: Enter pressed, proceeding
+[3100ms] INFO : loader::tx_booter: POST-BOOT: FEAT_PLM=0xffffffff SS0=0x88888888 SS1=0x8 (Turing 0x4096xx block)
+[3101ms] INFO : loader::tx_booter: POST-BOOT: SEC2 MAILBOX0=0x00000000 WPR2_HI=0x0
+[3110ms] INFO : loader::tx: SELECTOR RESULT: SS0=0x88888888 SS1=0x8
+[3112ms] INFO : loader::tx: SELECTOR RESULT: QUADRO 0x409654=0x03900888 (was 0x00100080) READOUT_0 0x409660=0x000002f3->0x000003c0
+[3120ms] INFO : loader::tx: TX-tu10x: FLR skipped (Turing FEAT PLM does not survive FLR)
+[5200ms] INFO : loader::tx_booter: POST-GOP: FEAT_PLM=0xffffffff SS0=0x88888888 SS1=0x8 READOUT_1=0x00000000 WPR2_LO=0x1ffffe00 WPR2_HI=0x0 CANARY=intact(0x0164c0de/0x0165cafe)
+[5250ms] INFO : loader::tx: HANDOFF-OUT: ss0=0xbadf5040 ss1=0xbadf5040 readout1=0xbadf5040 feat_plm=0xbadf5040 | tu10x: plm=0xffffffff ss0=0x88888888 ss1=0x00000008 readout=0x00000000 | tu10x:unlock=true ga/ada:ss0_unlock=false ss1_unlock=false plm_open=false
+[5900ms] INFO : loader::chainload: CHAIN-BOUNDARY: StartImage enter
+"@
+    $tOk = Test-LoaderLog -Text $turingLog -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True $tOk.Passed ('Turing loader.log passes even with -RequireAdaThreeGates: ' + ($tOk.FailureReasons -join '; '))
+    Assert-True $tOk.IsTuring 'Turing log family detected'
+    Assert-Equal $tOk.Family 'turing' 'Family=turing'
+    Assert-True $tOk.QuadroActive 'Turing loader.log Quadro detected'
+
+    $tFail = $turingLog -replace 'tu10x:unlock=true', 'tu10x:unlock=false'
+    $tBad = Test-LoaderLog -Text $tFail -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True (-not $tBad.Passed) 'Turing log with tu10x:unlock=false MUST fail'
+
+    # 15d. Turing OneClick state machine skips UnlockNow (Ada OVR) straight to AlreadyUnlocked
+    $sTuUnlocked = [pscustomobject]@{
+        ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $true
+        LoaderLogPassed = $true; ExpectedUnlockedSMs = 0; IsTuringGpu = $true; LiveCudaSMs = 48; LiveCudaCores = 3072
+    }
+    $pTu = Resolve-OneClickPlan -Snapshot $sTuUnlocked
+    Assert-Equal $pTu.Stage 'AlreadyUnlocked' 'Turing UEFI unlocked skips Ada UnlockNow -> AlreadyUnlocked'
+    Assert-True ($pTu.TitleEn -match '48 SMs / 3072 CUDA') 'Turing AlreadyUnlocked title shows 48 SMs / 3072 CUDA'
+}
+
 # Check 09 (optional): Live CUDA multi-SM verification
 if ($RunLiveCuda) {
     Invoke-TestCase 'Check 09 - Live zero-Python nvcuda.dll multi-SM compute check' {

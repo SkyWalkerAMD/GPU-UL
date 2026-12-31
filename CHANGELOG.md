@@ -2,6 +2,18 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.6] - 2026-12-31
+
+### Fixed
+- **Turing (`TU10x`/`TU11x`) `ssdiag` FEAT_PLM & Quadro Parsing (`lib/Parsers.ps1`, `gpu-ul.ps1`)**: Detects Turing GPUs across `ssdiag` family, die, and verdict lines; reads Turing `FEAT_PLM` from `0x00409650` (instead of Ampere/Ada `0x00823804`) and `READOUT_0` Quadro state from `0x00409660` (handling Turing bits `[7:6]` and ECC bits `[31:12]`); prints Turing-specific gate lines in `scan` instead of misleading Ada `XVE_PLM`/`RECONFIG_PLM` flags.
+- **Turing `loader.log` Audit (`lib/Parsers.ps1`, `gpu-ul.ps1`)**: Auto-detects Turing (`tu10x`) `loader.log` entries (`(Turing 0x4096xx block)`, `TX-tu10x:`, `HANDOFF-OUT ... tu10x:unlock=true`, and `QUADRO 0x409654`) so `audit` and live GUI status pass without falsely requiring Ada-only `SEC2 MAILBOX0=0x67b00001`, `XVE_PLM(0x88ff4)`, or `RECONFIG_PLM(0x8200d8)` gates.
+- **Turing-Aware One-Click State Machine & GUI Auto-Task Guidance (`lib/Common.ps1`, `lib/OneClick.ps1`, `lib/i18n.json`, `gpu-ul-gui.ps1`, `gpu-ul.ps1`)**:
+  - Added `Test-NvidiaTuringGpu` (zero-admin detection via PCI ID `0x1E02..0x1FFF`/`0x2182..0x21D1`, CUDA `sm_75`, die `TU10x`/`TU11x`, or GPU name).
+  - On Turing GPUs, UEFI-unlocked boots transition directly to `AlreadyUnlocked` (never prompting for OS-side Ada OVR), `oneclick -RebootUnlock` skips installing the Ada-only `GPU-UL-AutoUnlock` Scheduled Task, `unlock` exits cleanly with guidance, and the GUI disables installing the Ada Auto-Task (or offers one-click removal if previously installed).
+
+### Added
+- **Check 15 (`tests/Run-Tests.ps1`) & Extended GUI Smoke Check**: Verifies Turing vs Ada/Ampere GPU discrimination, `0x00409650` `FEAT_PLM` & `0x00409660` `QUADRO` `ssdiag` parsing, Turing `loader.log` pass/fail audit, Turing `AlreadyUnlocked` state-machine routing, and Turing GUI `BtnAutoTask` disable behavior.
+
 ## [0.2.5] - 2026-12-31
 
 ### Fixed

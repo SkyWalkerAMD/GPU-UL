@@ -153,6 +153,7 @@ function Get-GpuUlLiveSnapshot {
     $loaderLogExists = $false
     $loaderLogPassed = $false
     $loaderLogVersion = ''
+    $loaderLogFamily = ''
     $loaderLogSummary = ''
 
     if ($cfg.targetDrive) {
@@ -174,8 +175,9 @@ function Get-GpuUlLiveSnapshot {
                 $audit = Test-LoaderLog -Text $logText -LogTimestamp $item.LastWriteTime -BootTimestamp $bootTime -RequireAdaThreeGates
                 $loaderLogPassed = [bool]$audit.Passed
                 $loaderLogVersion = [string]$audit.Version
+                $loaderLogFamily = [string]$audit.Family
                 if ($audit.Passed) {
-                    $loaderLogSummary = "PASS ($($audit.Version))"
+                    $loaderLogSummary = if ($audit.IsTuring) { "PASS ($($audit.Version), Turing)" } else { "PASS ($($audit.Version))" }
                 } else {
                     $loaderLogSummary = "STALE/FAIL ($($audit.FailureReasons[0]))"
                 }
@@ -197,16 +199,22 @@ function Get-GpuUlLiveSnapshot {
 
     $liveCudaSMs = 0
     $liveCudaCores = 0
+    $liveComputeMajor = 0
+    $liveComputeMinor = 0
     if ($IncludeFastCuda) {
         try {
             $c = Invoke-CudaSmVerify -BlocksPerSm 4 -ThreadsPerBlock 64 -Iterations 16
             if ($c -and $c.SmCount -gt 0) {
                 $liveCudaSMs = [int]$c.SmCount
                 $liveCudaCores = [int]$c.CudaCores
+                $liveComputeMajor = [int]$c.ComputeMajor
+                $liveComputeMinor = [int]$c.ComputeMinor
                 if (-not $liveGpuName) { $liveGpuName = [string]$c.DeviceName }
             }
         } catch {}
     }
+
+    $isTuringGpu = ($loaderLogFamily -eq 'turing') -or (Test-NvidiaTuringGpu -DeviceId ([string]$cfg.targetDeviceId) -GpuName $liveGpuName -ComputeMajor $liveComputeMajor -ComputeMinor $liveComputeMinor)
 
     return [pscustomobject]@{
         ConfigPath          = $effConfigPath
@@ -218,6 +226,7 @@ function Get-GpuUlLiveSnapshot {
         ExpectedUnlockedSMs = [int]$cfg.expectedUnlockedSMs
         AutoRunSeconds      = [int]$cfg.autoRunSeconds
         IsAdmin             = (Test-IsAdministrator)
+        IsTuringGpu         = [bool]$isTuringGpu
         SecureBoot          = $sb
         ActiveRelease       = $activeRelease
         SsdiagName          = $ssdiagName
@@ -227,6 +236,7 @@ function Get-GpuUlLiveSnapshot {
         LoaderLogExists     = $loaderLogExists
         LoaderLogPassed     = $loaderLogPassed
         LoaderLogVersion    = $loaderLogVersion
+        LoaderLogFamily     = $loaderLogFamily
         LoaderLogSummary    = $loaderLogSummary
         AutoTaskInstalled   = [bool]$taskInfo.Installed
         AutoTaskState       = [string]$taskInfo.State
@@ -285,15 +295,19 @@ function Resolve-OneClickPlan {
         }
     }
 
+    $isTuring = [bool]($Snapshot.PSObject.Properties.Match('IsTuringGpu').Count -gt 0 -and $Snapshot.IsTuringGpu)
+
     if ($Snapshot.LoaderLogPassed) {
-        if ($Snapshot.ExpectedUnlockedSMs -gt 0 -and $Snapshot.LiveCudaSMs -ge $Snapshot.ExpectedUnlockedSMs) {
+        if ($isTuring -or ($Snapshot.ExpectedUnlockedSMs -gt 0 -and $Snapshot.LiveCudaSMs -ge $Snapshot.ExpectedUnlockedSMs)) {
             $s = $i18n.AlreadyUnlocked
+            $titleEn = if ($Snapshot.LiveCudaSMs -gt 0) { ($s.TitleEnFmt -f $Snapshot.LiveCudaSMs, $Snapshot.LiveCudaCores) } else { $s.TitleEnNoCuda }
+            $titleZh = if ($Snapshot.LiveCudaSMs -gt 0) { ($s.TitleZhFmt -f $Snapshot.LiveCudaSMs, $Snapshot.LiveCudaCores) } else { $s.TitleZhNoCuda }
             return [pscustomobject]@{
                 Stage         = 'AlreadyUnlocked'
-                TitleEn       = ($s.TitleEnFmt -f $Snapshot.LiveCudaSMs, $Snapshot.LiveCudaCores)
-                TitleZh       = ($s.TitleZhFmt -f $Snapshot.LiveCudaSMs, $Snapshot.LiveCudaCores)
-                DetailEn      = $s.DetailEn
-                DetailZh      = $s.DetailZh
+                TitleEn       = $titleEn
+                TitleZh       = $titleZh
+                DetailEn      = $(if ($isTuring) { $s.DetailEnTuring } else { $s.DetailEn })
+                DetailZh      = $(if ($isTuring) { $s.DetailZhTuring } else { $s.DetailZh })
                 ButtonEn      = $s.ButtonEn
                 ButtonZh      = $s.ButtonZh
                 RequiresAdmin = $false
@@ -318,8 +332,8 @@ function Resolve-OneClickPlan {
         Stage         = 'RebootToUnlock'
         TitleEn       = $s.TitleEn
         TitleZh       = $s.TitleZh
-        DetailEn      = $s.DetailEn
-        DetailZh      = $s.DetailZh
+        DetailEn      = $(if ($isTuring) { $s.DetailEnTuring } else { $s.DetailEn })
+        DetailZh      = $(if ($isTuring) { $s.DetailZhTuring } else { $s.DetailZh })
         ButtonEn      = $s.ButtonEn
         ButtonZh      = $s.ButtonZh
         RequiresAdmin = $true
