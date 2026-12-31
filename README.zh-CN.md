@@ -36,10 +36,46 @@
 
 ## 快速上手（一键图形面板 或 PowerShell 5.1 / 7.x 命令行）
 
-### 方式一：双击一键图形控制台（免敲命令）
-1. 在仓库根目录直接 **双击 `GPU-UL.cmd`** 打开 Windows 原生图形界面（右上角支持 **中文 / EN** 实时切换）。
-2. 首次使用点击 **「首次配置向导」**（自动探测非 `C:` 盘工作目录、FAT32 解锁盘与显卡 Device ID）→ 点击 **「一键智能执行」** 即可按当前状态自动推进同步/签名/部署、重启解锁或 CUDA 验收。
-3. 点击 **「生成桌面快捷方式」**（或运行 `.\gpu-ul.ps1 shortcut`），在桌面生成 **`GPU-UL Console.lnk`** 与 **`GPU-UL One-Click Reboot Unlock.lnk`**，日常一键重启解锁。
+### 方式一：一键图形控制台（免敲命令，完整说明）
+
+#### 1. 三种一键启动入口
+| 入口 | 权限方式 | 作用说明 |
+| --- | --- | --- |
+| **`GPU-UL.cmd`**（仓库根目录） | 普通权限（按需自动 UAC） | 无参数双击直接打开 Windows 原生图形控制台；带参数运行（如 `GPU-UL.cmd oneclick`）则直接透传给 `gpu-ul.ps1`。 |
+| **`GPU-UL Console.lnk`**（桌面） | 普通权限（按需自动 UAC） | 通过面板「生成桌面快捷方式」或 `.\gpu-ul.ps1 shortcut` 创建。打开可视化主控台，查看状态和 CUDA 验收无需弹 UAC。 |
+| **`GPU-UL One-Click Reboot Unlock.lnk`**（桌面） | 自动 UAC 提权（`SLDF_RUNAS_USER`） | 日常一键重启解锁专属入口：弹一次 UAC → 自动检查并确保 `GPU-UL-AutoUnlock` 开机任务已启用 → 展示命中的 FAT32 固件 GUID → 二次确认 `[Y/N]` → 写入一次性 UEFI `BootNext`（绝不改动永久默认 `BootOrder`）并 5 秒后重启。 |
+
+#### 2. 绿色主按钮「一键智能执行」5 阶段状态机明细
+左上第一个大绿色按钮（对应 CLI `gpu-ul.ps1 oneclick`）会实时采样本机配置、目标 FAT32 盘、`loader.log` 五门禁及当前 CUDA SM 数，固定以 **`一键智能执行 (<动作>)`** 展示并自动执行当前最安全合理的下一步：
+
+| 自动识别阶段 | 绿色按钮文案 | 点击后自动执行的具体内容 |
+| --- | --- | --- |
+| `InitConfig` | **`一键智能执行 (配置向导)`** | 检测到缺少 `config.local.json` 或目标 FAT32 盘符 → 打开首次配置向导（自动探测非 `C:` 盘、可用非 ESP FAT32 卷、NVIDIA GPU Device ID 与已有 Route A 证书）并保存本机配置。 |
+| `SyncAndDeploy` | **`一键智能执行 (同步部署)`** | 尚未同步上游或目标盘缺少已签名 `BOOTX64.EFI` → 一键顺序执行 `sync`（双层 SHA-256 强校验）→ `build` → `sign`（RSA-3072 Route A 签名 + 独立 `SignedCms` 验签）→ `deploy`（ESP 硬拒 + 备份旧版 + 逐文件 SHA-256 核验）。 |
+| `RebootToUnlock` | **`一键智能执行 (重启解锁)`** | 当前为常规开机且已签名解锁介质就绪 → 弹窗确认 → 自动确保 `GPU-UL-AutoUnlock` 计划任务已启用 → 设置一次性 UEFI `BootNext` 并 5 秒后重启进入解锁介质。 |
+| `UnlockNow` | **`一键智能执行 (OS开核)`** | 检测到本次引导的 `loader.log` 五门禁全绿但 SM 尚未扩展 → 自动 UAC 提权顺序执行 `audit` → Ada OVR `unlock`（写前只读检查 `RECONFIG_PLM` + 单次引导防重试锁）→ 独立 CUDA 全 SM 验收 → 自动恢复开始菜单。 |
+| `AlreadyUnlocked` | **`一键智能执行 (CUDA验收)`** | 本次开机已处于满血解锁状态 → 无需管理员权限，直接运行零 Python `nvcuda.dll` 全 SM 算力复核（输出 `%nsmid`、100% 不同 `%smid` 调度覆盖及 0 错误）。 |
+
+#### 3. 图形控制台全部按钮功能速查
+- **顶部栏**：**`Switch to EN` / `切换中文`**（实时双语切换）· **`刷新状态`**（重新采集显卡 / CUDA SM / 上游版本 / 签名介质 / `loader.log` / 自动任务状态）。
+- **主操作栏**：
+  - **`一键智能执行 (<动作>)`**（绿色）：按上述状态机执行当前推荐步骤。
+  - **`一键重启解锁`**（蓝色）：跳过状态判断，二次确认后确保开机自动开核任务已启用，写一次性 `BootNext` 并在 5 秒后重启。
+  - **`一键同步升级`**（紫色）：一键完成 `sync → build → sign → deploy`，自动复用已导入 BIOS `db` 的自签证书（升级无需再进 BIOS）。
+  - **`CUDA 算力验收`**（青色）：免管理员运行零 Python `nvcuda.dll` 百万线程全 SM 算力校验。
+  - **`停止任务`**（红色）：后台有任务执行时亮起，随时一键中止长耗时下载或子进程并立刻恢复界面按钮。
+- **辅助工具栏**：
+  - **`首次配置向导`**：可视化编辑工作目录、目标 FAT32 盘符、GPU Device ID、预期解锁 SM 数与 BootNext 关键词，并实时列出已探测到的可用 FAT32 卷。
+  - **`磁盘分区向导`**：只读扫描本地 GPT 磁盘未分配空间，在日志框输出创建 512 MB FAT32 `NVUNLOCK` 分区的 1 行管理员命令（绝不自动动分区）。
+  - **`启用 / 关闭开机自动开核`**：一键注册或卸载 `GPU-UL-AutoUnlock` 登录计划任务（常规开机零写入静默退出）。
+  - **`生成桌面快捷方式`**：一键在桌面创建 `GPU-UL Console.lnk` 与 `GPU-UL One-Click Reboot Unlock.lnk`。
+  - **`UEFI 倒计时`（`0 秒 / 3 秒 / 5 秒`）+ `应用重签`**：一键切换 UEFI `PHASE: CONFIRM` 手动按回车（`0 秒`，推荐）或倒计时自动确认（`3 秒 / 5 秒`），并自动重新 `build → sign → deploy` 写入目标盘。
+  - **`清空日志`**：清空底部实时非阻塞日志输出框。
+
+#### 4. 首次与日常一键完整闭环
+1. **首次配置与部署**：双击 `GPU-UL.cmd` → 点击 **「首次配置向导」**（若本机尚无 FAT32 盘，先插 FAT32 U 盘或点击 **「磁盘分区向导」** 建 512 MB `NVUNLOCK` 分区）→ 点击绿色 **「一键智能执行 (同步部署)」** → 首次将 `<目标盘>\NVUU-SB.cer` 追加导入主板 BIOS Secure Boot `db`（仅需一次）→ 点击 **「生成桌面快捷方式」**。
+2. **日常开机解锁**：双击桌面 **`GPU-UL One-Click Reboot Unlock.lnk`** → 按 `Y` 确认重启 → 在 UEFI 黑屏按一次 `Enter`（若设为 `3 秒` 倒计时则全程免按键）→ 进 Windows 桌面约 8 秒后 `GPU-UL-AutoUnlock` 自动完成开核与 CUDA 验收。
+3. **上游发新版升级**：打开 `GPU-UL Console.lnk` → 点击紫色 **「一键同步升级」** 即可完成更新与重签部署，无需再进 BIOS。
 
 ### 方式二：命令行全流程（兼容 Windows PowerShell 5.1 与 PowerShell 7.x）
 

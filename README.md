@@ -37,9 +37,45 @@
 ## Quick Start (One-Click GUI or PowerShell 5.1 / 7.x CLI)
 
 ### Option A — One-Click Visual Console (Zero CLI Required)
-1. **Double-click `GPU-UL.cmd`** in the repository root (opens the native Windows WinForms console with instant **EN / 中文** switching).
-2. Click **Setup Wizard** (auto-detects non-`C:` work folder, FAT32 drive, and NVIDIA GPU Device ID) → click **Smart One-Click** (guides you step-by-step from sync/sign/deploy → reboot unlock → CUDA verification).
-3. Click **Desktop Shortcuts** (or run `.\gpu-ul.ps1 shortcut`) to place **`GPU-UL Console.lnk`** and **`GPU-UL One-Click Reboot Unlock.lnk`** on your Desktop for single-click daily use.
+
+#### 1. Three One-Click Entrypoints
+| Entrypoint | Elevation | What It Does |
+| --- | --- | --- |
+| **`GPU-UL.cmd`** (repo root) | Standard (auto-UAC on demand) | Double-click with no args to launch the native Windows WinForms console; pass CLI args (e.g. `GPU-UL.cmd oneclick`) to forward directly to `gpu-ul.ps1`. |
+| **`GPU-UL Console.lnk`** (Desktop) | Standard (auto-UAC on demand) | Created via **Desktop Shortcuts** (`.\gpu-ul.ps1 shortcut`). Opens the visual control panel without unnecessary UAC prompts on read-only checks. |
+| **`GPU-UL One-Click Reboot Unlock.lnk`** (Desktop) | UAC (`SLDF_RUNAS_USER`) | Single-click daily unlock trigger: prompts UAC once → ensures `GPU-UL-AutoUnlock` task is installed → previews matched firmware GUID → confirms `[Y/N]` → arms one-shot UEFI `BootNext` (permanent `BootOrder` untouched) and reboots in 5s. |
+
+#### 2. How the Green `Smart One-Click` Button Works (5-Stage State Machine)
+The primary green button (`gpu-ul.ps1 oneclick`) inspects your live config, target FAT32 media, `loader.log` gates, and live CUDA SM count, then always displays **`Smart One-Click (<Action>)`** matching the exact next safe step:
+
+| Detected Stage | Green Button Label | Automatic Action Performed |
+| --- | --- | --- |
+| `InitConfig` | **`Smart One-Click (Setup)`** | Opens the Setup Wizard (auto-detects non-`C:` work root, non-ESP FAT32 drives, NVIDIA GPU PCI Device ID, and any existing Route A cert) to save gitignored `config.local.json`. |
+| `SyncAndDeploy` | **`Smart One-Click (Deploy)`** | Runs the full `sync` (dual-layer SHA-256) → `build` → `sign` (RSA-3072 Route A + independent `SignedCms` verify) → `deploy` (ESP guard + backup + per-file SHA-256 verify) pipeline. |
+| `RebootToUnlock` | **`Smart One-Click (Reboot)`** | On a normal boot with signed media ready: asks confirmation, ensures `GPU-UL-AutoUnlock` Scheduled Task is enabled, arms one-shot UEFI `BootNext`, and reboots in 5s. |
+| `UnlockNow` | **`Smart One-Click (Unlock)`** | After UEFI unlock boot (`loader.log` fresh & all 5 gates green): elevates via UAC to run `audit` → Ada OVR `unlock` (read-only `RECONFIG_PLM` check + per-boot anti-retry lock) → independent CUDA verify → Start Menu recovery. |
+| `AlreadyUnlocked` | **`Smart One-Click (Verify)`** | GPU is already unlocked on this boot: runs standalone zero-Python `nvcuda.dll` multi-SM compute verification without requiring Admin. |
+
+#### 3. Visual Console Controls Reference
+- **Top Bar**: **`Switch to EN` / `切换中文`** (instant bilingual UI switch) · **`Refresh`** (re-reads GPU/CUDA SMs, release, EFI signer, `loader.log`, and AutoTask status).
+- **Primary Row**:
+  - **`Smart One-Click (<Action>)`** (Green): Runs the state-machine step above.
+  - **`One-Click Reboot Unlock`** (Blue): Confirms, ensures AutoTask is active, arms one-shot `BootNext`, and reboots in 5s.
+  - **`One-Click Upgrade`** (Purple): Runs `sync → build → sign → deploy` reusing your enrolled BIOS `db` certificate (zero BIOS changes needed).
+  - **`Verify CUDA SMs`** (Teal): Runs zero-Python `nvcuda.dll` verification (`MULTIPROCESSOR_COUNT`, `%nsmid`, 100% distinct `%smid`, 0 FMA errors).
+  - **`Stop`** (Red): Cancels any active background task immediately and unlocks all buttons.
+- **Tools Row**:
+  - **`Setup Wizard`**: Edit `config.local.json` visually with live detected FAT32 volume hints.
+  - **`Partition Guide`**: Read-only GPT disk scan printing an exact 1-line admin command to create a 512 MB FAT32 `NVUNLOCK` partition (never modifies disks automatically).
+  - **`Enable / Disable Auto-Task`**: Installs or removes the `GPU-UL-AutoUnlock` logon Scheduled Task (exits silently with zero writes on normal boots).
+  - **`Desktop Shortcuts`**: Generates `GPU-UL Console.lnk` and `GPU-UL One-Click Reboot Unlock.lnk` on your Desktop.
+  - **`UEFI Timer (0s / 3s / 5s)` + `Apply & Sign`**: Switches UEFI `PHASE: CONFIRM` between manual `Enter` (`0s`, recommended) and auto-countdown (`3s`/`5s`), then rebuilds, re-signs, and deploys to your target drive.
+  - **`Clear Log`**: Clears the non-blocking real-time output console.
+
+#### 4. Typical One-Click Flow
+1. **First-time setup**: Double-click `GPU-UL.cmd` → click **Setup Wizard** (if no FAT32 drive exists yet, plug in a FAT32 USB stick or click **Partition Guide** to create `NVUNLOCK`) → click **`Smart One-Click (Deploy)`** → enroll `<TargetDrive>\NVUU-SB.cer` into BIOS Secure Boot `db` (`Append`, one-time only) → click **Desktop Shortcuts**.
+2. **Daily unlock**: Double-click Desktop **`GPU-UL One-Click Reboot Unlock.lnk`** → press `Y` → press `Enter` once at `PHASE: CONFIRM` (or skip pressing anything if you enabled the `3s` UEFI timer) → Windows logs in and `GPU-UL-AutoUnlock` completes OVR unlock + CUDA verification automatically ~8s after logon.
+3. **Future upstream updates**: Open `GPU-UL Console.lnk` → click **`One-Click Upgrade`** (no BIOS changes required).
 
 ### Option B — CLI Workflow (Windows PowerShell 5.1 & 7.x)
 

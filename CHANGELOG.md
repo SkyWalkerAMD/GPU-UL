@@ -2,6 +2,11 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [Unreleased]
+
+### Documentation
+- Expanded both [`README.md`](README.md) and [`README.zh-CN.md`](README.zh-CN.md) with a complete One-Click Guide covering all 3 entrypoints (`GPU-UL.cmd`, `GPU-UL Console.lnk`, `GPU-UL One-Click Reboot Unlock.lnk`), the 5-stage `Smart One-Click` state-machine table, a button-by-button Visual Console reference, and the first-time / daily / upgrade workflows.
+
 ## [0.2.2] - 2026-12-31
 
 ### Changed
