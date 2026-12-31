@@ -2,6 +2,15 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.4] - 2026-12-31
+
+### Fixed
+- **Automatic Windows System Proxy (WinINET) Inheritance**: Added `Resolve-EffectiveProxyUri` and `Sync-WindowsSystemProxyEnv` (`lib/ReleaseSync.ps1`), automatically detecting active Windows System Proxies (e.g., Clash / v2rayN / corporate proxy) when `HTTPS_PROXY`/`HTTP_PROXY` env vars are unset and propagating them to both `sync` downloads and upstream `make-usbroot.ps1` (`lib/Media.ps1`) — eliminating silent stalls on `release-assets.githubusercontent.com`.
+- **Live Download Progress & Stall Timeout (`GpuUl.HttpDownloader`)**: Replaced silent unbounded `curl.exe -sS` calls with a native C# `HttpWebRequest` downloader (falling back to `curl.exe --proxy --speed-time 25 --speed-limit 1024` for SOCKS proxies) that logs live MB / % / speed every second, enforces a 25-second read-stall timeout with up to 3 automatic retries, and verifies exact `Content-Length` before atomic `.part` rename.
+
+### Added
+- **Check 13 (`tests/Run-Tests.ps1`)**: Verifies proxy credential redaction, explicit proxy precedence, and loopback `HttpDownloader` 128 KB atomic download + SHA-256 verification on both Windows PowerShell 5.1 and PowerShell 7.
+
 ## [0.2.3] - 2026-12-31
 
 ### Fixed

@@ -58,6 +58,9 @@ function Build-StagedUsbRoot {
         }
     }
 
+    if (Get-Command Sync-WindowsSystemProxyEnv -ErrorAction SilentlyContinue) {
+        [void](Sync-WindowsSystemProxyEnv)
+    }
     $autoRunArg = if ($AutoRunSeconds -gt 0) { [string]$AutoRunSeconds } else { 'off' }
     Write-Host "[build] Running upstream make-usbroot.ps1 (Family=$Family, AutoRun=$autoRunArg) ..."
     & $maker -Family $Family -Out $usbDir -Work $inputsDir -AutoRun $autoRunArg -NoMarkerPrompt -NoInstallPrompt

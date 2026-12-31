@@ -12,6 +12,7 @@ $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 
 . (Join-Path $RepoRoot 'lib\Common.ps1')
 . (Join-Path $RepoRoot 'lib\Parsers.ps1')
+. (Join-Path $RepoRoot 'lib\ReleaseSync.ps1')
 . (Join-Path $RepoRoot 'lib\Signing.ps1')
 . (Join-Path $RepoRoot 'lib\Media.ps1')
 . (Join-Path $RepoRoot 'lib\CudaVerify.ps1')
@@ -503,6 +504,68 @@ Invoke-TestCase 'Check 12 - Share-safe SHA-256 under concurrent handle & Cancel(
     } finally {
         if ($null -ne $fsHold) { $fsHold.Dispose() }
         if ($null -ne $runner) { $runner.Dispose() }
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Check 13: WinINET proxy resolution, credential redaction, and atomic HttpDownloader via loopback
+Invoke-TestCase 'Check 13 - Proxy resolution/redaction & atomic HttpDownloader loopback test' {
+    $masked = Get-SafeProxyDisplay -ProxyUrl 'http://alice:secret123@127.0.0.1:7897'
+    Assert-Equal $masked 'http://***@127.0.0.1:7897' 'proxy credentials redacted'
+    $explicit = Resolve-EffectiveProxyUri -ExplicitProxy 'http://127.0.0.1:7890'
+    Assert-Equal $explicit 'http://127.0.0.1:7890' 'explicit proxy takes precedence'
+
+    # Zero-privilege local loopback TCP HTTP/1.1 server (works without admin on PS 5.1, PS 7, and CI)
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-dl-test-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $tcp = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $port = ([System.Net.IPEndPoint]$tcp.LocalEndpoint).Port
+
+    $payloadBytes = New-Object byte[] 131072
+    for ($i = 0; $i -lt $payloadBytes.Length; $i++) { $payloadBytes[$i] = [byte]($i % 251) }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $expHash = ([BitConverter]::ToString($sha.ComputeHash($payloadBytes)) -replace '-', '').ToLowerInvariant()
+    $sha.Dispose()
+
+    $rs = [runspacefactory]::CreateRunspace()
+    $rs.Open()
+    $psJob = [powershell]::Create()
+    $psJob.Runspace = $rs
+    [void]$psJob.AddScript({
+        param($server, $body)
+        try {
+            $client = $server.AcceptTcpClient()
+            try {
+                $stream = $client.GetStream()
+                $stream.ReadTimeout = 3000
+                $rbuf = New-Object byte[] 2048
+                [void]$stream.Read($rbuf, 0, $rbuf.Length)
+                $hdr = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
+                $stream.Write($hdr, 0, $hdr.Length)
+                $stream.Write($body, 0, $body.Length)
+                $stream.Flush()
+            } finally {
+                $client.Close()
+            }
+        } catch {}
+    }).AddArgument($tcp).AddArgument($payloadBytes)
+    $handle = $psJob.BeginInvoke()
+
+    try {
+        $dst = Join-Path $tmp 'blob.bin'
+        Invoke-CurlDownload -Url "http://127.0.0.1:$port/blob.bin" -Destination $dst -MaxAttempts 1
+        Assert-Equal (Get-Item -LiteralPath $dst).Length 131072 'downloaded 128 KB loopback payload'
+        $gotSha = Get-FileSha256Lower -Path $dst
+        Assert-Equal $gotSha $expHash 'downloaded loopback SHA-256 matches'
+        $leftoverParts = @(Get-ChildItem -LiteralPath $tmp -Filter '*.part.*')
+        Assert-Equal $leftoverParts.Count 0 'zero leftover .part files'
+    } finally {
+        try { $tcp.Stop() } catch {}
+        try { $psJob.EndInvoke($handle) | Out-Null } catch {}
+        $psJob.Dispose()
+        $rs.Close()
+        $rs.Dispose()
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

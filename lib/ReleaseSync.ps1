@@ -1,5 +1,171 @@
 #requires -Version 5.1
-# ReleaseSync.ps1 - Fetch and dual-layer SHA-256 verify upstream nv-uefi-unlocker releases.
+# ReleaseSync.ps1 - Fetch and dual-layer SHA-256 verify upstream nv-uefi-unlocker releases,
+# with automatic Windows System Proxy (WinINET) inheritance, live progress, and stall timeout.
+
+function Get-SafeProxyDisplay {
+    param([string]$ProxyUrl)
+    if (-not $ProxyUrl) { return '' }
+    try {
+        $u = [Uri]$ProxyUrl
+        if ($u.UserInfo) {
+            return ("{0}://***@{1}:{2}" -f $u.Scheme, $u.Host, $u.Port)
+        }
+        return $u.AbsoluteUri.TrimEnd('/')
+    } catch {
+        return '(configured)'
+    }
+}
+
+function Resolve-EffectiveProxyUri {
+    param(
+        [string]$ProbeUrl = 'https://github.com/physicsdolphin/nv-uefi-unlocker/releases',
+        [string]$ExplicitProxy = ''
+    )
+
+    if ($ExplicitProxy -and $ExplicitProxy.Trim()) {
+        return $ExplicitProxy.Trim()
+    }
+    foreach ($envName in @('HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy')) {
+        $val = [Environment]::GetEnvironmentVariable($envName)
+        if ($val -and $val.Trim()) {
+            return $val.Trim()
+        }
+    }
+    try {
+        $targetUri = [Uri]$ProbeUrl
+        $sysProxy = [System.Net.WebRequest]::GetSystemWebProxy()
+        if ($null -ne $sysProxy -and (-not $sysProxy.IsBypassed($targetUri))) {
+            $pUri = $sysProxy.GetProxy($targetUri)
+            if ($null -ne $pUri -and $pUri.AbsoluteUri -ne $targetUri.AbsoluteUri) {
+                return $pUri.AbsoluteUri.TrimEnd('/')
+            }
+        }
+    } catch {}
+    return ''
+}
+
+function Sync-WindowsSystemProxyEnv {
+    param([string]$ExplicitProxy = '')
+    $resolved = Resolve-EffectiveProxyUri -ExplicitProxy $ExplicitProxy
+    if (-not $resolved) {
+        return ''
+    }
+    if (-not $env:HTTPS_PROXY -and -not $env:https_proxy) {
+        $env:HTTPS_PROXY = $resolved
+    }
+    if (-not $env:HTTP_PROXY -and -not $env:http_proxy) {
+        $env:HTTP_PROXY = $resolved
+    }
+    Write-Host ("[net] Effective proxy: {0}" -f (Get-SafeProxyDisplay -ProxyUrl $resolved))
+    return $resolved
+}
+
+function Initialize-GpuUlHttpDownloader {
+    if ('GpuUl.HttpDownloader' -as [type]) {
+        return
+    }
+
+    $csharp = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+
+namespace GpuUl
+{
+    public static class HttpDownloader
+    {
+        public static long DownloadFile(string url, string destinationPath, string proxyUrl, string userAgent, int connectTimeoutMs, int readTimeoutMs, string displayLabel)
+        {
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
+
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.UserAgent = string.IsNullOrEmpty(userAgent) ? "GPU-UL/0.2.4 (PowerShell)" : userAgent;
+            req.AllowAutoRedirect = true;
+            req.MaximumAutomaticRedirections = 10;
+            req.Timeout = connectTimeoutMs;
+            req.ReadWriteTimeout = readTimeoutMs;
+
+            Uri parsedUri = new Uri(url);
+            if (parsedUri.IsLoopback)
+            {
+                req.Proxy = null;
+            }
+            else if (!string.IsNullOrEmpty(proxyUrl))
+            {
+                req.Proxy = new WebProxy(proxyUrl);
+            }
+            else
+            {
+                req.Proxy = WebRequest.GetSystemWebProxy();
+                if (req.Proxy != null)
+                {
+                    req.Proxy.Credentials = CredentialCache.DefaultCredentials;
+                }
+            }
+
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            {
+                int code = (int)resp.StatusCode;
+                if (code < 200 || code >= 300)
+                {
+                    throw new WebException("HTTP status " + code + " for " + url);
+                }
+
+                long totalBytes = resp.ContentLength;
+                long received = 0;
+                byte[] buf = new byte[65536];
+                Stopwatch sw = Stopwatch.StartNew();
+                long lastLogMs = 0;
+
+                using (Stream src = resp.GetResponseStream())
+                using (FileStream dst = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    if (src.CanTimeout)
+                    {
+                        src.ReadTimeout = readTimeoutMs;
+                    }
+                    int n;
+                    while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        dst.Write(buf, 0, n);
+                        received += n;
+                        long elapsed = sw.ElapsedMilliseconds;
+                        if (elapsed - lastLogMs >= 1000)
+                        {
+                            lastLogMs = elapsed;
+                            double sec = Math.Max(elapsed / 1000.0, 0.001);
+                            double mbDone = received / 1048576.0;
+                            double mbps = mbDone / sec;
+                            if (totalBytes > 0)
+                            {
+                                double mbTot = totalBytes / 1048576.0;
+                                int pct = (int)Math.Min(100, (received * 100L) / totalBytes);
+                                Console.WriteLine(string.Format("[sync]   {0}: {1:F2} / {2:F2} MB ({3}%, {4:F2} MB/s)", displayLabel, mbDone, mbTot, pct, mbps));
+                            }
+                            else
+                            {
+                                Console.WriteLine(string.Format("[sync]   {0}: {1:F2} MB ({2:F2} MB/s)", displayLabel, mbDone, mbps));
+                            }
+                        }
+                    }
+                    dst.Flush();
+                }
+
+                if (totalBytes > 0 && received != totalBytes)
+                {
+                    throw new IOException(string.Format("Truncated download for {0}: expected {1} bytes, got {2}", displayLabel, totalBytes, received));
+                }
+                return received;
+            }
+        }
+    }
+}
+'@
+
+    Add-Type -TypeDefinition $csharp -Language CSharp -IgnoreWarnings -WarningAction SilentlyContinue
+}
 
 function Get-UpstreamReleaseMetadata {
     param(
@@ -11,7 +177,7 @@ function Get-UpstreamReleaseMetadata {
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{
-        'User-Agent' = 'GPU-UL/0.2.3 (PowerShell)'
+        'User-Agent' = 'GPU-UL/0.2.4 (PowerShell)'
         'Accept'     = 'application/vnd.github+json'
     }
 
@@ -49,29 +215,71 @@ function Invoke-CurlDownload {
         [Parameter(Mandatory = $true)]
         [string]$Url,
         [Parameter(Mandatory = $true)]
-        [string]$Destination
+        [string]$Destination,
+        [string]$ProxyUrl = '',
+        [int]$MaxAttempts = 3
     )
+
     $parent = Split-Path -Parent $Destination
     if ($parent -and -not (Test-Path -LiteralPath $parent)) {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
     }
-    # Atomic download to unique .part temp file so interrupted runs never leave a partial target file
+
+    $label = Split-Path -Leaf $Destination
+    $effProxy = Resolve-EffectiveProxyUri -ProbeUrl $Url -ExplicitProxy $ProxyUrl
+    $isSocks = ($effProxy -match '^socks')
     $partPath = "$Destination.part.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    $lastErr = $null
+
     try {
-        $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-        if ($curl) {
-            & $curl.Source -fLsS --retry 3 --connect-timeout 20 -o $partPath $Url
-            if ($LASTEXITCODE -ne 0) {
-                throw "curl.exe failed downloading $Url (exit $LASTEXITCODE)"
+        for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+            if (Test-Path -LiteralPath $partPath -PathType Leaf) {
+                Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
             }
-        } else {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri $Url -OutFile $partPath -UseBasicParsing -TimeoutSec 120
+
+            try {
+                if (-not $isSocks) {
+                    Initialize-GpuUlHttpDownloader
+                    $bytes = [GpuUl.HttpDownloader]::DownloadFile($Url, $partPath, $effProxy, 'GPU-UL/0.2.4 (PowerShell)', 20000, 25000, $label)
+                    if ($bytes -le 0 -and (-not (Test-Path -LiteralPath $partPath -PathType Leaf))) {
+                        throw "Empty download result for $label"
+                    }
+                    Move-Item -LiteralPath $partPath -Destination $Destination -Force
+                    return
+                }
+            } catch {
+                $lastErr = $_
+                Write-Warning ("[sync] Attempt {0}/{1} (.NET HTTP) failed for {2}: {3}" -f $attempt, $MaxAttempts, $label, $_.Exception.Message)
+            }
+
+            # Fallback to curl.exe with explicit proxy + strict stall timeout (--speed-time 25)
+            $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+            if ($curl) {
+                try {
+                    $cArgs = @('-fLsS', '--connect-timeout', '20', '--speed-time', '25', '--speed-limit', '1024', '--max-time', '240')
+                    if ($effProxy) {
+                        $cArgs += @('--proxy', $effProxy)
+                    }
+                    $cArgs += @('-o', $partPath, $Url)
+                    & $curl.Source @cArgs
+                    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $partPath -PathType Leaf)) {
+                        Move-Item -LiteralPath $partPath -Destination $Destination -Force
+                        return
+                    }
+                    $lastErr = [System.Exception]::new("curl.exe exited with code $LASTEXITCODE")
+                    Write-Warning ("[sync] Attempt {0}/{1} (curl) failed for {2} (exit {3})" -f $attempt, $MaxAttempts, $label, $LASTEXITCODE)
+                } catch {
+                    $lastErr = $_
+                }
+            }
+
+            if ($attempt -lt $MaxAttempts) {
+                Start-Sleep -Seconds (2 * $attempt)
+            }
         }
-        if (-not (Test-Path -LiteralPath $partPath -PathType Leaf)) {
-            throw "Download completed without creating temp file: $partPath"
-        }
-        Move-Item -LiteralPath $partPath -Destination $Destination -Force
+
+        $msg = if ($lastErr) { $lastErr.Exception.Message } else { 'unknown download error' }
+        throw ("Failed to download '$label' after $MaxAttempts attempts: $msg (check network/proxy connectivity to github.com and release-assets.githubusercontent.com).")
     } finally {
         if (Test-Path -LiteralPath $partPath -PathType Leaf) {
             Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
@@ -93,12 +301,7 @@ function Invoke-VerifiedCachedDownload {
     )
 
     if (-not $ForceDownload -and (Test-Path -LiteralPath $Destination -PathType Leaf)) {
-        $existingSha = ''
-        try {
-            $existingSha = Get-FileSha256Lower -Path $Destination
-        } catch {
-            throw
-        }
+        $existingSha = Get-FileSha256Lower -Path $Destination
         if ($existingSha -eq $ExpectedSha256.Trim().ToLowerInvariant()) {
             Write-Host "[sync] OK cached SHA-256 $DisplayName = $existingSha"
             return $existingSha
@@ -126,6 +329,8 @@ function Sync-UpstreamRelease {
     )
 
     New-Item -ItemType Directory -Force -Path $WorkRoot | Out-Null
+    [void](Sync-WindowsSystemProxyEnv)
+
     $rel = Get-UpstreamReleaseMetadata -Repo $Repo -Tag $Tag -Channel $Channel
     $resolvedTag = [string]$rel.tag_name
     Write-Host "[sync] Selected upstream release: $resolvedTag ($($rel.published_at))"
