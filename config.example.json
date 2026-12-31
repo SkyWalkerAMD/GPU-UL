@@ -1,0 +1,18 @@
+{
+  "workRoot": "E:\\nv-uefi-unlocker",
+  "targetDrive": "Z:",
+  "family": "localhost",
+  "releaseChannel": "prerelease",
+  "pinnedTag": "",
+  "targetDeviceId": "",
+  "targetGpcs": [],
+  "expectedUnlockedSMs": 0,
+  "secureBootRoute": "A",
+  "certSubject": "NVUU-SB-LOCAL",
+  "certThumbprint": "",
+  "autoRunSeconds": 0,
+  "disableQuadro": false,
+  "fixBlankStartMenu": true,
+  "bootNextMatchHint": "NVUNLOCK",
+  "autoTaskDelaySeconds": 8
+}

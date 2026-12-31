@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
+
+## [0.1.0] - 2026-12-31
+
+### Added
+- **Unified PowerShell 5.1 CLI (`gpu-ul.ps1`)**: Single entrypoint supporting `status`, `sync`, `scan`, `build`, `sign`, `deploy`, `upgrade`, `audit`, `unlock`, `verify`, `auto-task`, `reboot-to-unlock`, and `partition-guide`, strictly compatible with both Windows PowerShell 5.1 and PowerShell 7.x.
+- **Upstream Release Sync (`lib/ReleaseSync.ps1`)**: Queries `physicsdolphin/nv-uefi-unlocker` GitHub Releases (`-Tag`, `-Channel prerelease|stable`), downloads bundle `.zip`, `ssdiag-x86_64-windows-*.exe`, and `SHA256SUMS.*`, enforces dual-layer SHA-256 verification (outer manifest + inner `SHA256SUMS.txt`), and tracks active release metadata in `active-release.json`.
+- **Secure Boot Route A Signing & Independent Verification (`lib/Signing.ps1`)**: Creates or reuses per-machine RSA-3072 CodeSigning certificates in `Cert:\CurrentUser\My`, exports DER `NVUU-SB.cer`, signs `BOOTX64.EFI` with SHA-256 Authenticode, and independently computes the canonical PE32/PE32+ Authenticode SHA-256 digest in pure PowerShell/.NET, validating cryptographic integrity via `System.Security.Cryptography.Pkcs.SignedCms.CheckSignature($true)` and exact signer-cert equality.
+- **Safe Media Staging & Deployment (`lib/Media.ps1`)**: Non-interactive wrapper around upstream `make-usbroot.ps1` supporting `-AutoRunSeconds` and `-DisableQuadro` without mixing `tx.ini` and legacy markers; enforces hard ESP refusal (`EFI\Microsoft\Boot\bootmgfw.efi`), private-key upload refusal, automatic backup of previous `BOOTX64.EFI`, cleanup of retired pre-rc6 `\tx-ada-feat-only.txt`, post-copy per-file SHA-256 verification, and read-only GPT unallocated-space inspection (`partition-guide`).
+- **Deterministic Parsers (`lib/Parsers.ps1`)**:
+  - `Parse-SsdiagOutput`: Parses `ssdiag` 0.9.x output (`FEAT_PLM`/`XVE_PLM`/`RECONFIG_PLM`/`QUADRO`/`CANARY`/`VERDICT` and full `GPC×TPC` matrix) to classify `[REC]`, `[OFF]`, and `[DEF]` cuts and compute maximum OVR SM/CUDA potential.
+  - `Test-LoaderLog`: Audits UEFI `loader.log` timestamp freshness against `LastBootUpTime`, detects 30-second `CONFIRM` timeout / `STOP` / `REFUSED`, and checks all 5 Ada three-gate criteria (`FEAT_PLM`, `XVE_PLM`, `RECONFIG_PLM`, `SEC2 MAILBOX0=0x67b00001`, `SS0/SS1`, `CANARY`, `HANDOFF-OUT`).
+  - `Parse-BcdeditFirmware` & `Select-BootNextFirmwareEntry`: Safely locates non-Windows UEFI boot entries for one-shot `BootNext` while filtering out `{fwbootmgr}`, `{bootmgr}`, and `bootmgfw.efi`.
+- **Zero-Python CUDA Multi-SM Verification (`lib/CudaVerify.ps1`)**: Inline C# P/Invoke over `nvcuda.dll` that queries `MULTIPROCESSOR_COUNT`, dynamically emits PTX matching device compute capability (`sm_75`/`sm_80`/`sm_86`/`sm_89`/`sm_90`), schedules `SM * 64` blocks × 256 threads, and validates `%nsmid`, 100% distinct `%smid` scheduling coverage, and zero errors on a 1,024-iteration deterministic INT32 + FP32 FMA compute loop.
+- **Opt-In Daily Automation (`lib/Automation.ps1`)**:
+  - Windows Scheduled Task (`GPU-UL-AutoUnlock`) with per-boot anti-retry lock (`ovr-boot-lock-<bootId>.json`) and zero-write silent exit on normal boots when `RECONFIG_PLM` is closed.
+  - One-shot UEFI `BootNext` helper (`reboot-to-unlock`) defaulting to dry-run preview and preserving permanent `BootOrder`.
+- **Documentation, Tests, Release & CI**:
+  - Detailed durable documentation under `docs/` (`architecture.md`, `secure-boot-route-a.md`, `ada-ovr-sm-unlock.md`, `troubleshooting.md`).
+  - Self-contained PowerShell 5.1 test suite (`tests/Run-Tests.ps1`) and repository hygiene guard (`tests/check-repo-hygiene.ps1`) covering Checks 01–08 plus optional live CUDA Check 09 (PS 5.1 AST & banned PS7 syntax, pure LF / UTF-8 no-BOM, zero-secret/zero-binary hygiene, parser unit tests, live synthetic PE32+ sign/verify/tamper-rejection test, ESP guard, anti-retry boot lock, and `bcdedit` selection).
+  - `release.ps1` pure-LF source packager and `.github/workflows/ci.yml` running Checks 01–08 on Windows PowerShell 5.1 and PowerShell 7.

@@ -1,0 +1,54 @@
+# GPU-UL Architecture & Safety Invariants
+
+## 1. End-to-End Lifecycle
+
+`GPU-UL` automates the complete Windows host workflow around `physicsdolphin/nv-uefi-unlocker` without embedding any upstream binary, NVIDIA firmware blob, or machine secret in Git:
+
+```text
+[1. sync]     GitHub Releases API -> outer SHA256SUMS.* verify -> extract -> inner SHA256SUMS.txt verify
+                  │
+[2. scan]     ssdiag read-only scan -> Parse-SsdiagOutput -> classify [REC]/[OFF]/[DEF] & OVR ceiling
+                  │
+[3. build]    upstream make-usbroot.ps1 (-Work <non-C:>\inputs, -Out <workRoot>\usbroot)
+                  │
+[4. sign]     Route A RSA-3072 cert (Cert:\CurrentUser\My) -> Set-AuthenticodeSignature (SHA256)
+              -> independent PE32+ Authenticode SHA-256 + .NET SignedCms cryptographic verify
+                  │
+[5. deploy]   ESP hard-guard -> backup old BOOTX64.EFI -> clean retired markers -> copy -> SHA-256 verify
+                  │
+[6. UEFI]     Motherboard one-time boot menu (or opt-in BootNext) -> BOOTX64.EFI opens FEAT/XVE/RECONFIG PLMs
+              -> writes SS0/SS1 & Quadro -> FLR -> native GOP -> chainloads Windows Boot Manager
+                  │
+[7. audit]    Test-LoaderLog checks timestamp freshness + 5 critical gates + archives loader.log
+                  │
+[8. unlock]   Per-boot lock -> read-only RECONFIG_PLM check -> ssdiag --ovr-race --sync-wpr -> post readback
+                  │
+[9. verify]   Zero-Python nvcuda.dll P/Invoke -> verify MULTIPROCESSOR_COUNT, %nsmid, distinct %smid, 0 FMA errors
+```
+
+## 2. Hard Safety Invariants
+
+1. **Zero Proprietary / Zero Secret Repository Hygiene**:
+   - No `.bin`, `.efi`, `.exe`, `.zip`, `.pfx`, `.key`, `.cer`, BIOS key backups (`PK`/`KEK`/`db`/`dbx`), or machine-specific logs may ever enter Git or release source archives.
+   - Enforced locally and in CI by `tests/check-repo-hygiene.ps1`.
+2. **System ESP Protection**:
+   - `Assert-SafeTargetDirectory` in `lib/Media.ps1` refuses any target containing `EFI\Microsoft\Boot\bootmgfw.efi`, preventing accidental modification of the Windows Boot Manager ESP.
+   - Deployment also refuses any staging directory containing private key files (`.pfx`, `.p12`, `.key`).
+3. **Never Modify Permanent Disk Partitions or BootOrder Silently**:
+   - `partition-guide` is strictly read-only and prints example manual commands.
+   - `reboot-to-unlock` uses `bcdedit /set {fwbootmgr} bootsequence <GUID>` (one-shot UEFI `BootNext`) only when `-Apply` is explicitly passed, and refuses any entry pointing to `bootmgfw.efi` or `Windows Boot Manager`. Permanent `displayorder` / `BootOrder` is never modified.
+4. **Per-Boot Anti-Retry Discipline**:
+   - Before executing any `ssdiag --ovr-race` write, `unlock` writes `logs/ovr-boot-lock-<bootId>.json` keyed to `Win32_OperatingSystem.LastBootUpTime`.
+   - Any subsequent `unlock` invocation during the same boot session (manual or Scheduled Task) refuses to run and instructs the user to perform a full cold power-off first.
+5. **Silent Zero-Write Normal Boot Behavior**:
+   - When the optional Scheduled Task (`GPU-UL-AutoUnlock`) runs on a normal boot where the user did not run the UEFI loader, `RECONFIG_PLM (0x008200d8)` reads closed (`0xffffff8f`) and the task exits 0 immediately with zero GPU writes and zero display disruption.
+6. **Strict Windows PowerShell 5.1 Compatibility**:
+   - All `.ps1` files avoid PowerShell 6/7-only syntax (`&&`, `||`, `??`, `?.`, ternary, `ConvertFrom-Json -AsHashtable`, multi-child `Join-Path`) so the Scheduled Task and CLI run natively on inbox `powershell.exe` 5.1 as well as PowerShell 7.x.
+
+## 3. Configuration Precedence
+
+Configuration is loaded in `lib/Common.ps1` in increasing priority:
+1. Built-in safe defaults (`Get-GpuUlDefaultConfig`)
+2. `config.local.json` (gitignored, or `-ConfigPath <file>`)
+3. Environment variable `GPU_UL_WORK_ROOT` (for `workRoot`)
+4. Explicit CLI parameters passed to `gpu-ul.ps1`

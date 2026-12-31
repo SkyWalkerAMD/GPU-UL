@@ -1,0 +1,51 @@
+# Local user configuration (never commit machine-specific paths/thumbprints)
+config.local.json
+*.local.json
+
+# Runtime work directories, downloads, caches, logs, and staged media
+usbroot/
+inputs/
+logs/
+backups/
+certs/
+work/
+dist/
+_tmp-release-*/
+
+# Proprietary NVIDIA firmware, upstream binaries, and UEFI/Windows artifacts
+*.bin
+*.efi
+*.EFI
+*.exe
+*.dll
+*.sys
+*.zip
+*.tar.gz
+*.tar.xz
+*.7z
+
+# Certificates, private keys, and BIOS Secure Boot variable backups
+*.pfx
+*.p12
+*.key
+*.pem
+*.crt
+*.cer
+*.der
+*.auth
+*.esl
+PK
+KEK
+db
+dbx
+passwd/
+
+# Logs and temporary outputs
+*.log
+*.bak
+*.bak-*
+4080-stock-scan.txt
+*-scan.txt
+__pycache__/
+.pytest_cache/
+*.pyc

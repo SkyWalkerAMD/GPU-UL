@@ -1,0 +1,396 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+  Self-contained PowerShell 5.1 test suite for GPU-UL (Checks 01-08 + optional live CUDA Check 09).
+#>
+param(
+    [switch]$RunLiveCuda
+)
+
+$ErrorActionPreference = 'Stop'
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+
+. (Join-Path $RepoRoot 'lib\Common.ps1')
+. (Join-Path $RepoRoot 'lib\Parsers.ps1')
+. (Join-Path $RepoRoot 'lib\Signing.ps1')
+. (Join-Path $RepoRoot 'lib\Media.ps1')
+. (Join-Path $RepoRoot 'lib\CudaVerify.ps1')
+
+$passed = 0
+$failed = 0
+
+function Invoke-TestCase {
+    param(
+        [string]$Name,
+        [scriptblock]$Body
+    )
+    try {
+        & $Body
+        Write-Host ("  [PASS] {0}" -f $Name)
+        $script:passed++
+    } catch {
+        Write-Host ("  [FAIL] {0}: {1}" -f $Name, $_.Exception.Message)
+        $script:failed++
+    }
+}
+
+function Assert-True {
+    param([bool]$Cond, [string]$Msg)
+    if (-not $Cond) { throw "Assertion failed: $Msg" }
+}
+
+function Assert-Equal {
+    param($Actual, $Expected, [string]$Msg)
+    if ($Actual -ne $Expected) {
+        throw ("Assertion failed ({0}): expected='{1}' actual='{2}'" -f $Msg, $Expected, $Actual)
+    }
+}
+
+function New-SyntheticPe32Plus {
+    param([string]$OutPath)
+    # Minimal valid PE32+ EFI application (DOS header + PE header + Optional Header 0x20B + 1 section .text)
+    $fileAlign = 0x200
+    $secAlign = 0x1000
+    $hdrSize = 0x200
+    $secRawSize = 0x200
+    $buf = New-Object byte[] ($hdrSize + $secRawSize)
+
+    # DOS header: "MZ" and e_lfanew = 0x80
+    $buf[0] = 0x4D; $buf[1] = 0x5A
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x80), 0, $buf, 0x3C, 4)
+
+    # PE signature at 0x80
+    $pe = 0x80
+    $buf[$pe] = 0x50; $buf[$pe + 1] = 0x45; $buf[$pe + 2] = 0x00; $buf[$pe + 3] = 0x00
+    # COFF FileHeader: Machine=AMD64 (0x8664), NumberOfSections=1, SizeOfOptionalHeader=0xF0, Characteristics=0x0022
+    [Array]::Copy([BitConverter]::GetBytes([uint16]0x8664), 0, $buf, $pe + 4, 2)
+    [Array]::Copy([BitConverter]::GetBytes([uint16]1), 0, $buf, $pe + 6, 2)
+    [Array]::Copy([BitConverter]::GetBytes([uint16]0xF0), 0, $buf, $pe + 20, 2)
+    [Array]::Copy([BitConverter]::GetBytes([uint16]0x0022), 0, $buf, $pe + 22, 2)
+
+    # Optional Header (PE32+ magic 0x020B) at 0x98
+    $opt = $pe + 24
+    [Array]::Copy([BitConverter]::GetBytes([uint16]0x020B), 0, $buf, $opt + 0, 2)
+    [Array]::Copy([BitConverter]::GetBytes([uint32]$secRawSize), 0, $buf, $opt + 4, 4)  # SizeOfCode
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x1000), 0, $buf, $opt + 16, 4)      # AddressOfEntryPoint
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x1000), 0, $buf, $opt + 20, 4)      # BaseOfCode
+    [Array]::Copy([BitConverter]::GetBytes([uint64]0x140000000), 0, $buf, $opt + 24, 8) # ImageBase
+    [Array]::Copy([BitConverter]::GetBytes([uint32]$secAlign), 0, $buf, $opt + 32, 4)   # SectionAlignment
+    [Array]::Copy([BitConverter]::GetBytes([uint32]$fileAlign), 0, $buf, $opt + 36, 4)  # FileAlignment
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x2000), 0, $buf, $opt + 56, 4)      # SizeOfImage
+    [Array]::Copy([BitConverter]::GetBytes([uint32]$hdrSize), 0, $buf, $opt + 60, 4)    # SizeOfHeaders
+    [Array]::Copy([BitConverter]::GetBytes([uint16]10), 0, $buf, $opt + 68, 2)          # Subsystem = EFI_APPLICATION (10)
+    [Array]::Copy([BitConverter]::GetBytes([uint32]16), 0, $buf, $opt + 108, 4)         # NumberOfRvaAndSizes
+
+    # Section Header (.text) at $opt + 0xF0 = 0x188
+    $sec = $opt + 0xF0
+    $secName = [Text.Encoding]::ASCII.GetBytes('.text')
+    [Array]::Copy($secName, 0, $buf, $sec, $secName.Length)
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x100), 0, $buf, $sec + 8, 4)        # VirtualSize
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x1000), 0, $buf, $sec + 12, 4)      # VirtualAddress
+    [Array]::Copy([BitConverter]::GetBytes([uint32]$secRawSize), 0, $buf, $sec + 16, 4) # SizeOfRawData
+    [Array]::Copy([BitConverter]::GetBytes([uint32]$hdrSize), 0, $buf, $sec + 20, 4)    # PointerToRawData
+    [Array]::Copy([BitConverter]::GetBytes([uint32]0x60000020), 0, $buf, $sec + 36, 4)  # Characteristics
+
+    # Non-zero dummy code bytes in .text
+    $buf[$hdrSize + 0] = 0x48
+    $buf[$hdrSize + 1] = 0x31
+    $buf[$hdrSize + 2] = 0xC0
+    $buf[$hdrSize + 3] = 0xC3
+
+    [IO.File]::WriteAllBytes($OutPath, $buf)
+}
+
+Write-Host "=== GPU-UL Test Suite (PowerShell $($PSVersionTable.PSVersion)) ==="
+
+# Check 01: Repository hygiene & PS 5.1 AST compatibility gate
+Invoke-TestCase 'Check 01 - Repo hygiene, pure LF, zero-secret, PS 5.1 AST' {
+    & (Join-Path $RepoRoot 'tests\check-repo-hygiene.ps1') -Root $RepoRoot -AllowLocalConfig | Out-Null
+    Assert-Equal $LASTEXITCODE 0 'check-repo-hygiene exit code'
+}
+
+# Check 02: ssdiag GPCxTPC parser (1-REC, 2-REC, and post-unlock UNLOCKED)
+Invoke-TestCase 'Check 02 - Parse-SsdiagOutput (stock 1-REC, 2-REC, and post-unlock)' {
+    $stock1Rec = @"
+===== ssdiag inventory v0.9.14 (read-only; no admin, no driver) =====
+GPU 1: NVIDIA GeForce RTX 4080
+GPU 1 PCI: 10de:2704 SUBSYS 10de165b BDF 01:00.0
+GPU 1 VBIOS: 95.03.0e.00.01 (nvapi)
+GPU 1 driver: 32.0.16.2147 (621.47), LEGACY mode
+PLATFORM: core isolation (HVCI)       = ON
+PLATFORM: Secure Boot                 = ON
+PLATFORM: SDEV table (ACPI)             = absent
+  0x823xxx amp/ada/gb  PLM       0x00823804= 0xffffff8f (closed (stock))
+  ad1x 64g-bar1   AD1X_XVE_PLM           0x00088ff4= 0xffffff8f (closed (stock))
+  0x008200d8=0xffffff8f  0x008200dc=0xffffff8f
+  GR_UNIT_TPC sum=38 (readable 7/7 GPCs)  STATUS_OPT_TPC_GPC active=38/40 (MATCH)
+  TPC die: AD103 (PMC_BOOT_0=0x193000a1)
+  GPC0  [OFF] [ ON] [ ON] [ ON] [ ON] [ ON]   5 TPC / 10 SM
+  GPC1  [REC] [ ON] [ ON] [ ON] [ ON] [ ON]   5 TPC / 10 SM
+  GPC2  [ ON] [ ON] [ ON] [ ON] [ ON] [ ON]   6 TPC / 12 SM
+  GPC3  [ ON] [ ON] [ ON] [ ON]               4 TPC / 8 SM
+  GPC4  [ ON] [ ON] [ ON] [ ON] [ ON] [ ON]   6 TPC / 12 SM
+  GPC5  [ ON] [ ON] [ ON] [ ON] [ ON] [ ON]   6 TPC / 12 SM
+  GPC6  [ ON] [ ON] [ ON] [ ON] [ ON] [ ON]   6 TPC / 12 SM
+  total: 38/40 TPC active = 76/80 SM
+VERDICT [ada]: NOT_UNLOCKED
+"@
+    $p1 = Parse-SsdiagOutput -Text $stock1Rec
+    Assert-Equal $p1.DeviceIdSuffix '2704' 'device suffix'
+    Assert-Equal $p1.ActiveSms 76 'stock active SMs'
+    Assert-Equal $p1.RecoverableTpcs 1 '1 REC cut'
+    Assert-Equal $p1.MaxOvrSms 78 'max OVR SMs'
+    Assert-Equal $p1.MaxOvrCuda 9984 'max OVR CUDA'
+    Assert-Equal $p1.OffCuts.Count 1 '1 OFF cut'
+    Assert-Equal $p1.RecommendedGpcArgs.Count 1 '1 recommended GPC'
+    Assert-Equal $p1.RecommendedGpcArgs[0].Gpc 1 'GPC1'
+    Assert-Equal $p1.RecommendedGpcArgs[0].MaskHex '0x1' 'mask 0x1'
+    Assert-True (-not $p1.ReconfigPlmOpen) 'RECONFIG_PLM closed'
+
+    $stock2Rec = $stock1Rec -replace 'GPC0  \[OFF\]', 'GPC0  [REC]'
+    $p2 = Parse-SsdiagOutput -Text $stock2Rec
+    Assert-Equal $p2.RecoverableTpcs 2 '2 REC cuts'
+    Assert-Equal $p2.MaxOvrSms 80 '80 SM full die'
+    Assert-Equal $p2.MaxOvrCuda 10240 '10240 CUDA full die'
+
+    $postUnlock = @"
+  CANARY_A/B (loader-written)  = 0x0164c0de/0x0165cafe -> intact
+  0x823xxx amp/ada/gb  PLM       0x00823804= 0xffffffff (OPEN)
+  ad1x 64g-bar1   AD1X_XVE_PLM           0x00088ff4= 0xffffffff (OPEN)
+  0x008200d8=0xffffffff  0x008200dc=0xffffff8f
+  QUADRO 0x00823808=0x03900888 [request: ...]  READOUT_0 0x00823814=0x00000300 [smooth=QUADRO] (QUADRO)
+  GR_UNIT_TPC sum=39 (readable 7/7 GPCs)  STATUS_OPT_TPC_GPC active=39/40 (MATCH)
+  GPC0  [OFF] [ ON] [ ON] [ ON] [ ON] [ ON]   5 TPC / 10 SM
+  GPC1  [ ON] [ ON] [ ON] [ ON] [ ON] [ ON]   6 TPC / 12 SM
+  total: 39/40 TPC active = 78/80 SM
+VERDICT [ada]: UNLOCKED (override values live)
+"@
+    $p3 = Parse-SsdiagOutput -Text $postUnlock
+    Assert-True $p3.FeatPlmOpen 'FEAT open'
+    Assert-True $p3.XvePlmOpen 'XVE open'
+    Assert-True $p3.ReconfigPlmOpen 'RECONFIG open'
+    Assert-True $p3.QuadroActive 'Quadro active'
+    Assert-True $p3.CanaryIntact 'Canary intact'
+    Assert-Equal $p3.ActiveSms 78 'unlocked 78 SMs'
+    Assert-Equal $p3.RecoverableTpcs 0 '0 remaining REC'
+}
+
+# Check 03: loader.log 5-gate auditor (valid, 30s timeout, stale timestamp, missing gate, STOP)
+Invoke-TestCase 'Check 03 - Test-LoaderLog 5-gate audit & negative cases' {
+    $now = Get-Date
+    $goodLog = @"
+[108ms] INFO : loader::logging: nv-uefi-unlocker v2.3.0-rc7
+[2918ms] INFO : loader::keywait: CONFIRM: Enter pressed, proceeding
+[4436ms] INFO : loader::tx_booter: POST-BOOT: SEC2 MAILBOX0=0x67b00001 WPR2_HI=0x3ff6e00
+[4439ms] INFO : loader::tx_booter: POST-BOOT: Ada gates FEAT_PLM=0xffffffff XVE_PLM(0x88ff4)=0xffffffff RECONFIG_PLM(0x8200d8)=0xffffffff
+[4442ms] INFO : loader::tx: SELECTOR RESULT: SS0=0x88888888 SS1=0x8
+[4443ms] INFO : loader::tx: SELECTOR RESULT: QUADRO 0x823808=0x03900888
+[7551ms] INFO : loader::tx_booter: POST-GOP: FEAT_PLM=0xffffffff SS0=0x88888888 SS1=0x8 READOUT_1=0x00000000 CANARY=intact(0x0164c0de/0x0165cafe)
+[7585ms] INFO : loader::tx: HANDOFF-OUT: ga/ada:ss0_unlock=true ss1_unlock=true plm_open=true
+[8519ms] INFO : loader::chainload: CHAIN-BOUNDARY: StartImage enter
+"@
+    $rOk = Test-LoaderLog -Text $goodLog -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True $rOk.Passed 'good log passes'
+    Assert-Equal $rOk.Version 'v2.3.0-rc7' 'version parsed'
+    Assert-True $rOk.QuadroActive 'Quadro detected'
+
+    $timeoutLog = "nv-uefi-unlocker v2.3.0-rc7`nCONFIRM: 30s timeout - ABORT to Windows, NOTHING was unlocked this boot"
+    $rTo = Test-LoaderLog -Text $timeoutLog -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True (-not $rTo.Passed) 'timeout log rejected'
+    Assert-True $rTo.TimedOut 'timeout flagged'
+
+    $rStale = Test-LoaderLog -Text $goodLog -LogTimestamp $now.AddHours(-3) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True (-not $rStale.Passed) 'stale timestamp rejected'
+    Assert-True (-not $rStale.TimestampOk) 'TimestampOk=False'
+
+    $noReconf = $goodLog -replace 'RECONFIG_PLM\(0x8200d8\)=0xffffffff', 'RECONFIG_PLM(0x8200d8)=0xffffff8f'
+    $rNoRc = Test-LoaderLog -Text $noReconf -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True (-not $rNoRc.Passed) 'missing RECONFIG_PLM rejected'
+
+    $stopLog = $goodLog + "`nTX: transaction failed: EIO"
+    $rStop = Test-LoaderLog -Text $stopLog -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True (-not $rStop.Passed) 'transaction failure rejected'
+    Assert-True $rStop.Stopped 'Stopped=True'
+}
+
+# Check 04: PE32+ Route A Authenticode signing + independent SignedCms verify + tamper rejection
+Invoke-TestCase 'Check 04 - PE32+ Route A signing, SignedCms verify, and 1-byte tamper rejection' {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-sign-test-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $testSubj = "GPU-UL-EPHEMERAL-TEST-" + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $createdThumb = ''
+    try {
+        $efi = Join-Path $tmp 'TEST.EFI'
+        New-SyntheticPe32Plus -OutPath $efi
+
+        $signed = Invoke-SignEfiRouteA -EfiPath $efi -CertBackupDir $tmp -Subject $testSubj
+        $createdThumb = $signed.SignerThumbprint
+        Assert-True ($signed.PeAuthenticodeSha256 -match '^[0-9a-f]{64}$') 'valid PE Authenticode SHA-256'
+
+        $vOk = Test-EfiAuthenticodeSignature -EfiPath $efi -CerPath $signed.CerPath
+        Assert-True $vOk.Valid 'independent SignedCms verify passed'
+
+        # Tamper 1 byte inside .text section and assert cryptographic verification FAILS
+        $tampered = Join-Path $tmp 'TAMPERED.EFI'
+        $b = [IO.File]::ReadAllBytes($efi)
+        $b[0x200] = ($b[0x200] -bxor 0xFF)
+        [IO.File]::WriteAllBytes($tampered, $b)
+
+        $threw = $false
+        try {
+            [void](Test-EfiAuthenticodeSignature -EfiPath $tampered -CerPath $signed.CerPath)
+        } catch {
+            $threw = $true
+        }
+        Assert-True $threw 'tampered PE MUST fail Test-EfiAuthenticodeSignature'
+    } finally {
+        if ($createdThumb) {
+            Remove-Item -LiteralPath ("Cert:\CurrentUser\My\$createdThumb") -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Check 05: ESP guard, private key refusal, retired marker cleanup, and SHA-256 deploy
+Invoke-TestCase 'Check 05 - Media ESP hard-refusal, private-key guard, and safe deploy' {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-media-test-" + [guid]::NewGuid().ToString('N'))
+    $espDir = Join-Path $tmp 'fake-esp'
+    $srcDir = Join-Path $tmp 'src'
+    $dstDir = Join-Path $tmp 'dst'
+    $bakDir = Join-Path $tmp 'bak'
+    New-Item -ItemType Directory -Force -Path (Join-Path $espDir 'EFI\Microsoft\Boot'), (Join-Path $srcDir 'EFI\BOOT'), (Join-Path $dstDir 'EFI\BOOT'), $bakDir | Out-Null
+    try {
+        # 5a. ESP hard refusal
+        [IO.File]::WriteAllBytes((Join-Path $espDir 'EFI\Microsoft\Boot\bootmgfw.efi'), [byte[]]@(1, 2, 3))
+        $espRefused = $false
+        try {
+            Assert-SafeTargetDirectory -TargetPath $espDir -SkipFat32VolumeCheck
+        } catch {
+            if ($_.Exception.Message -match 'REFUSED') { $espRefused = $true }
+        }
+        Assert-True $espRefused 'system ESP target MUST be refused'
+
+        # 5b. Private key refusal in staging source
+        [IO.File]::WriteAllBytes((Join-Path $srcDir 'EFI\BOOT\BOOTX64.EFI'), [byte[]]@(0x4D, 0x5A, 1, 2))
+        [IO.File]::WriteAllBytes((Join-Path $srcDir 'secret.pfx'), [byte[]]@(9, 9, 9))
+        $keyRefused = $false
+        try {
+            [void](Deploy-StagedToTarget -SourceRoot $srcDir -TargetPath $dstDir -BackupDir $bakDir -SkipFat32VolumeCheck)
+        } catch {
+            if ($_.Exception.Message -match 'private key') { $keyRefused = $true }
+        }
+        Assert-True $keyRefused 'staging directory with .pfx MUST be refused'
+        Remove-Item -LiteralPath (Join-Path $srcDir 'secret.pfx') -Force
+
+        # 5c. Clean deploy: backs up old EFI, deletes retired tx-ada-feat-only.txt, preserves PK backup
+        [IO.File]::WriteAllBytes((Join-Path $dstDir 'EFI\BOOT\BOOTX64.EFI'), [byte[]]@(7, 7, 7, 7))
+        [IO.File]::WriteAllBytes((Join-Path $dstDir 'tx-ada-feat-only.txt'), [byte[]]@())
+        [IO.File]::WriteAllBytes((Join-Path $dstDir 'PK'), [byte[]]@(5, 5, 5))
+        $copied = Deploy-StagedToTarget -SourceRoot $srcDir -TargetPath $dstDir -BackupDir $bakDir -SkipFat32VolumeCheck
+        Assert-True ($copied -is [array]) 'Deploy-StagedToTarget returns array even for 1 file'
+        Assert-Equal $copied.Count 1 '1 file copied'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $dstDir 'tx-ada-feat-only.txt'))) 'retired marker deleted'
+        Assert-True (Test-Path -LiteralPath (Join-Path $dstDir 'PK')) 'factory PK backup preserved'
+        $baks = @(Get-ChildItem -LiteralPath $bakDir -Filter 'BOOTX64.EFI.target-bak-*.efi')
+        Assert-Equal $baks.Count 1 'previous BOOTX64.EFI backed up'
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Check 06: Per-boot anti-retry lock
+Invoke-TestCase 'Check 06 - Per-boot anti-retry lock prevents duplicate OVR attempts' {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-lock-test-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    try {
+        $bid = '20261231120000'
+        Assert-True (-not (Test-BootLockPresent -LogDir $tmp -BootId $bid)) 'lock initially absent'
+        $lp = New-BootLock -LogDir $tmp -BootId $bid -DeviceId '2704' -Status 'PASS'
+        Assert-True (Test-BootLockPresent -LogDir $tmp -BootId $bid) 'lock present after write'
+        $parsed = (Get-Content -LiteralPath $lp -Raw -Encoding UTF8) | ConvertFrom-Json
+        Assert-Equal $parsed.bootId $bid 'bootId persisted'
+        Assert-Equal $parsed.status 'PASS' 'status persisted'
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Check 07: bcdedit firmware parser & BootNext selector
+Invoke-TestCase 'Check 07 - Parse-BcdeditFirmware & Select-BootNextFirmwareEntry' {
+    $sample = @"
+Firmware Boot Manager
+---------------------
+identifier              {fwbootmgr}
+displayorder            {bootmgr}
+                        {11111111-1111-1111-1111-111111111111}
+timeout                 1
+
+Windows Boot Manager
+--------------------
+identifier              {bootmgr}
+device                  partition=\Device\HarddiskVolume4
+path                    \EFI\Microsoft\Boot\bootmgfw.efi
+description             Windows Boot Manager
+
+Firmware Application (101fffff)
+-------------------------------
+identifier              {11111111-1111-1111-1111-111111111111}
+device                  partition=Z:
+path                    \EFI\BOOT\BOOTX64.EFI
+description             UEFI OS (NVME-DISK-01)
+
+Firmware Application (101fffff)
+-------------------------------
+identifier              {22222222-2222-2222-2222-222222222222}
+device                  partition=\Device\HarddiskVolume9
+path                    \EFI\BOOT\BOOTX64.EFI
+description             UEFI: Generic USB
+"@
+    $entries = Parse-BcdeditFirmware -Text $sample
+    Assert-Equal $entries.Count 4 'parsed 4 firmware entries'
+
+    $sel = Select-BootNextFirmwareEntry -Entries $entries -TargetDrive 'Z:' -MatchHint 'NVME-DISK'
+    Assert-Equal $sel.Status 'Matched' 'uniquely matched Z:'
+    Assert-Equal $sel.Selected.Identifier '{11111111-1111-1111-1111-111111111111}' 'selected Z: GUID'
+
+    $amb = Select-BootNextFirmwareEntry -Entries $entries -TargetDrive '' -MatchHint ''
+    Assert-Equal $amb.Status 'Ambiguous' 'ambiguous when two BOOTX64 entries tie'
+}
+
+# Check 08: Config loader precedence
+Invoke-TestCase 'Check 08 - Get-GpuUlConfig precedence (defaults < file < env < override)' {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-cfg-test-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $oldEnv = $env:GPU_UL_WORK_ROOT
+    try {
+        $cfgFile = Join-Path $tmp 'cfg.json'
+        Write-Utf8NoBom -Path $cfgFile -Content '{"workRoot":"D:\\from-file","targetDrive":"Z:","autoRunSeconds":5}'
+        $env:GPU_UL_WORK_ROOT = 'E:\from-env'
+        $c1 = Get-GpuUlConfig -RepoRoot $RepoRoot -ConfigPath $cfgFile
+        Assert-Equal $c1.workRoot 'E:\from-env' 'env overrides file'
+        Assert-Equal $c1.targetDrive 'Z:' 'file targetDrive loaded'
+        Assert-Equal $c1.autoRunSeconds 5 'file autoRunSeconds loaded'
+
+        $c2 = Get-GpuUlConfig -RepoRoot $RepoRoot -ConfigPath $cfgFile -WorkRootOverride 'F:\from-cli'
+        Assert-Equal $c2.workRoot 'F:\from-cli' 'CLI override wins'
+    } finally {
+        $env:GPU_UL_WORK_ROOT = $oldEnv
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Check 09 (optional): Live CUDA multi-SM verification
+if ($RunLiveCuda) {
+    Invoke-TestCase 'Check 09 - Live zero-Python nvcuda.dll multi-SM compute check' {
+        $cuda = Invoke-CudaSmVerify
+        Assert-True $cuda.Passed 'CUDA multi-SM verify passed'
+        Assert-Equal $cuda.DistinctSmids $cuda.SmCount '100% distinct SM coverage'
+        Assert-Equal $cuda.ErrorCount 0 'zero compute errors'
+        Write-Host ("         Live CUDA: {0} | {1} SMs ({2} cores) | distinct %smid={3} | {4} ms" -f $cuda.DeviceName, $cuda.SmCount, $cuda.CudaCores, $cuda.DistinctSmids, $cuda.ElapsedMs)
+    }
+}
+
+Write-Host ""
+Write-Host ("=== Summary: {0} passed, {1} failed ===" -f $passed, $failed)
+if ($failed -gt 0) { exit 1 }
+exit 0
