@@ -1,7 +1,7 @@
 {
   "gui": {
     "zh": {
-      "WindowTitle": "GPU-UL v0.2.1 — 一键式 GPU 解锁与验收控制台",
+      "WindowTitle": "GPU-UL v0.2.2 — 一键式 GPU 解锁与验收控制台",
       "LangToggle": "Switch to EN",
       "Refresh": "刷新状态",
       "SmartBtn": "一键智能执行",
@@ -48,7 +48,7 @@
       "WizardCancel": "取消"
     },
     "en": {
-      "WindowTitle": "GPU-UL v0.2.1 - One-Click GPU Unlock & Verification Console",
+      "WindowTitle": "GPU-UL v0.2.2 - One-Click GPU Unlock & Verification Console",
       "LangToggle": "切换中文",
       "Refresh": "Refresh",
       "SmartBtn": "Smart One-Click",
@@ -101,40 +101,40 @@
       "TitleZh": "需要首次初始化配置",
       "DetailEn": "Create config.local.json (workRoot, target FAT32 drive, and GPU settings).",
       "DetailZh": "尚未检测到 config.local.json 或目标 FAT32 盘符，请先完成 1 分钟向导配置。",
-      "ButtonEn": "Run Setup Wizard",
-      "ButtonZh": "启动首次配置向导"
+      "ButtonEn": "Smart One-Click (Setup)",
+      "ButtonZh": "一键智能执行 (配置向导)"
     },
     "SyncAndDeploy": {
       "TitleEn": "Sync, Sign & Deploy Unlock Media",
       "TitleZh": "同步上游、签名并部署解锁介质",
       "DetailEn": "Upstream release or signed BOOTX64.EFI is missing on target drive; run upgrade pipeline.",
       "DetailZh": "目标盘尚无已签名 BOOTX64.EFI 或未同步上游版本，将一键执行 sync -> build -> sign -> deploy。",
-      "ButtonEn": "One-Click Sync & Deploy",
-      "ButtonZh": "一键同步并部署"
+      "ButtonEn": "Smart One-Click (Deploy)",
+      "ButtonZh": "一键智能执行 (同步部署)"
     },
     "AlreadyUnlocked": {
       "TitleEnFmt": "GPU Unlocked ({0} SMs / {1} CUDA Live)",
       "TitleZhFmt": "已处于满血解锁状态（{0} SM / {1} CUDA）",
       "DetailEn": "All UEFI gates and expanded SM count are active on this boot. Click to re-run CUDA verification.",
       "DetailZh": "本次引导的 UEFI 五门禁与扩展 SM 均已生效，可直接运行独立 CUDA 全 SM 算力复核。",
-      "ButtonEn": "Run CUDA Verification",
-      "ButtonZh": "运行 CUDA 算力验收"
+      "ButtonEn": "Smart One-Click (Verify)",
+      "ButtonZh": "一键智能执行 (CUDA验收)"
     },
     "UnlockNow": {
       "TitleEn": "UEFI Gates Open - Ready for OS SM Unlock",
       "TitleZh": "UEFI 五门禁已开启 —— 立即执行 OS 侧开核",
       "DetailEn": "Fresh loader.log passed all 5 gates for this boot. Run elevated audit -> unlock -> verify now.",
       "DetailZh": "检测到本次启动的 UEFI 解锁门禁全绿，将自动提权完成 audit -> Ada OVR 开核 -> CUDA 验收。",
-      "ButtonEn": "Unlock SMs Now (Admin)",
-      "ButtonZh": "一键执行 OS 开核（提权）"
+      "ButtonEn": "Smart One-Click (Unlock)",
+      "ButtonZh": "一键智能执行 (OS开核)"
     },
     "RebootToUnlock": {
       "TitleEn": "Normal Boot - Ready for One-Click Reboot to Unlock",
       "TitleZh": "当前为常规开机 —— 可一键重启进入解锁",
       "DetailEn": "Signed unlock media is ready. Arm one-shot UEFI BootNext (leaves default BootOrder untouched) and reboot.",
       "DetailZh": "已签名解锁介质就绪。将确认自动开核任务已启用，设置一次性 BootNext 后重启（不改动永久启动顺序）。",
-      "ButtonEn": "One-Click Reboot to Unlock",
-      "ButtonZh": "一键重启进入解锁"
+      "ButtonEn": "Smart One-Click (Reboot)",
+      "ButtonZh": "一键智能执行 (重启解锁)"
     }
   }
 }

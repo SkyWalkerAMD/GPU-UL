@@ -2,6 +2,12 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.2] - 2026-12-31
+
+### Changed
+- **Clearer Smart One-Click Button Label**: Retained the persistent **`一键智能执行 (<动作>)`** / **`Smart One-Click (<Action>)`** prefix across all 5 state-machine stages in `lib/i18n.json` (and widened the primary green button to `244px` in `gpu-ul-gui.ps1`) so the smart primary button is immediately distinguishable from `一键同步升级`.
+- **Test Assertion Coverage**: Extended Check 10 in `tests/Run-Tests.ps1` to verify the Smart One-Click prefix across all 5 stages.
+
 ## [0.2.1] - 2026-12-31
 
 ### Fixed

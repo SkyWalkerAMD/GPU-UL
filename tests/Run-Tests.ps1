@@ -384,19 +384,32 @@ Invoke-TestCase 'Check 08 - Get-GpuUlConfig precedence (defaults < file < env < 
 # Check 10: One-Click state machine, config writer, and desktop shortcuts (.lnk + RunAs flag)
 Invoke-TestCase 'Check 10 - OneClick state machine, AutoRun config, and Desktop shortcuts' {
     $s1 = [pscustomobject]@{ ConfigPresent = $false; TargetDrive = ''; ActiveRelease = ''; TargetEfiExists = $false; LoaderLogPassed = $false; ExpectedUnlockedSMs = 0; LiveCudaSMs = 0; LiveCudaCores = 0 }
-    Assert-Equal (Resolve-OneClickPlan -Snapshot $s1).Stage 'InitConfig' 'missing config -> InitConfig'
+    $p1 = Resolve-OneClickPlan -Snapshot $s1
+    Assert-Equal $p1.Stage 'InitConfig' 'missing config -> InitConfig'
+    Assert-True ($p1.ButtonEn -like 'Smart One-Click (*)') 'InitConfig EN prefix'
 
     $s2 = [pscustomobject]@{ ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $false; LoaderLogPassed = $false; ExpectedUnlockedSMs = 78; LiveCudaSMs = 76; LiveCudaCores = 9728 }
-    Assert-Equal (Resolve-OneClickPlan -Snapshot $s2).Stage 'SyncAndDeploy' 'missing EFI -> SyncAndDeploy'
+    $p2 = Resolve-OneClickPlan -Snapshot $s2
+    Assert-Equal $p2.Stage 'SyncAndDeploy' 'missing EFI -> SyncAndDeploy'
+    Assert-True ($p2.ButtonEn -like 'Smart One-Click (*)') 'SyncAndDeploy EN prefix'
 
     $s3 = [pscustomobject]@{ ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $true; LoaderLogPassed = $false; ExpectedUnlockedSMs = 78; LiveCudaSMs = 76; LiveCudaCores = 9728 }
-    Assert-Equal (Resolve-OneClickPlan -Snapshot $s3).Stage 'RebootToUnlock' 'normal boot -> RebootToUnlock'
+    $p3 = Resolve-OneClickPlan -Snapshot $s3
+    Assert-Equal $p3.Stage 'RebootToUnlock' 'normal boot -> RebootToUnlock'
+    Assert-True ($p3.ButtonEn -like 'Smart One-Click (*)') 'RebootToUnlock EN prefix'
 
     $s4 = [pscustomobject]@{ ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $true; LoaderLogPassed = $true; ExpectedUnlockedSMs = 78; LiveCudaSMs = 76; LiveCudaCores = 9728 }
-    Assert-Equal (Resolve-OneClickPlan -Snapshot $s4).Stage 'UnlockNow' 'UEFI unlocked + stock SMs -> UnlockNow'
+    $p4 = Resolve-OneClickPlan -Snapshot $s4
+    Assert-Equal $p4.Stage 'UnlockNow' 'UEFI unlocked + stock SMs -> UnlockNow'
+    Assert-True ($p4.ButtonEn -like 'Smart One-Click (*)') 'UnlockNow EN prefix'
 
     $s5 = [pscustomobject]@{ ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $true; LoaderLogPassed = $true; ExpectedUnlockedSMs = 78; LiveCudaSMs = 78; LiveCudaCores = 9984 }
-    Assert-Equal (Resolve-OneClickPlan -Snapshot $s5).Stage 'AlreadyUnlocked' 'UEFI unlocked + expanded SMs -> AlreadyUnlocked'
+    $p5 = Resolve-OneClickPlan -Snapshot $s5
+    Assert-Equal $p5.Stage 'AlreadyUnlocked' 'UEFI unlocked + expanded SMs -> AlreadyUnlocked'
+    Assert-True ($p5.ButtonEn -like 'Smart One-Click (*)') 'AlreadyUnlocked EN prefix'
+    foreach ($pl in @($p1, $p2, $p3, $p4, $p5)) {
+        Assert-True ($pl.ButtonZh -match '\(.*\)$' -and $pl.ButtonZh.Length -ge 8) 'ZH Smart One-Click prefix + action'
+    }
 
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-oneclick-test-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null

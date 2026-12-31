@@ -63,7 +63,7 @@ function Build-GpuUlGuiForm {
     $form.Controls.Add($header)
 
     $lblBrand = New-Object System.Windows.Forms.Label
-    $lblBrand.Text = 'GPU-UL v0.2.1'
+    $lblBrand.Text = 'GPU-UL v0.2.2'
     $lblBrand.ForeColor = [System.Drawing.Color]::White
     $lblBrand.Font = New-Object System.Drawing.Font('Segoe UI', 13.5, [System.Drawing.FontStyle]::Bold)
     $lblBrand.Location = New-Object System.Drawing.Point(18, 17)
@@ -154,10 +154,10 @@ function Build-GpuUlGuiForm {
         return $btn
     }
 
-    $btnSmart   = New-ActionButton -Width 224 -Red 22  -Green 163 -Blue 74
-    $btnReboot  = New-ActionButton -Width 224 -Red 37  -Green 99  -Blue 235
-    $btnUpgrade = New-ActionButton -Width 214 -Red 79  -Green 70  -Blue 229
-    $btnVerify  = New-ActionButton -Width 204 -Red 13  -Green 148 -Blue 136
+    $btnSmart   = New-ActionButton -Width 244 -Red 22  -Green 163 -Blue 74
+    $btnReboot  = New-ActionButton -Width 214 -Red 37  -Green 99  -Blue 235
+    $btnUpgrade = New-ActionButton -Width 204 -Red 79  -Green 70  -Blue 229
+    $btnVerify  = New-ActionButton -Width 196 -Red 13  -Green 148 -Blue 136
     $btnStop    = New-ActionButton -Width 82  -Red 220 -Green 38  -Blue 38
     $btnStop.Enabled = $false
 
