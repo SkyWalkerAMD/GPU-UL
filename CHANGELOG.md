@@ -2,6 +2,25 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- **One-Click Smart Engine (`lib/OneClick.ps1`)**:
+  - `Get-GpuUlLiveSnapshot` & `Resolve-OneClickPlan`: Deterministic 5-stage state machine (`InitConfig` -> `SyncAndDeploy` -> `RebootToUnlock` -> `UnlockNow` -> `AlreadyUnlocked`) automatically identifying the next safe action without requiring users to memorize CLI subcommands.
+  - `Get-GpuUlSystemDiscovery`, `New-GpuUlConfigObject`, `Save-GpuUlLocalConfig`, `Set-GpuUlAutoRunConfig`: Auto-detects non-`C:` fixed drives, non-ESP FAT32 unlock volumes, NVIDIA PCI Device IDs via CIM (no admin required), and existing Route A certificates.
+  - `Install-GpuUlDesktopShortcuts` & `Remove-GpuUlDesktopShortcuts`: Creates `GPU-UL Console.lnk` (standard user, elevates on demand) and `GPU-UL One-Click Reboot Unlock.lnk` (official `SLDF_RUNAS_USER` UAC flag `0x20` at `.lnk` offset `0x15`).
+- **Native Windows Visual Console (`gpu-ul-gui.ps1`) & Double-Click Launcher (`GPU-UL.cmd`)**:
+  - Zero-dependency WinForms GUI running identically on Windows PowerShell 5.1 and PowerShell 7.x, featuring live status cards, instant Chinese/English (`中文 / EN`) switching, non-blocking live streaming log console (`ConcurrentQueue` + `Timer`), on-demand UAC elevation for admin actions, interactive Setup Wizard dialog, UEFI `autoRunSeconds` (`0s / 3s / 5s`) selector, AutoTask toggle, and Desktop shortcut generator.
+  - Pure-LF `GPU-UL.cmd` double-click entrypoint launching the GUI with no args or forwarding CLI arguments directly to `gpu-ul.ps1`.
+  - New CLI commands in `gpu-ul.ps1`: `oneclick` (`-RebootUnlock`, `-RebuildOnly`, `-ConfirmPrompt`), `gui`, `shortcut`, and `setup`.
+- **Expanded Tests & Hygiene Gates**:
+  - Added `lib/i18n.json` (UTF-8 no-BOM localization catalog) and enforced pure 7-bit ASCII across `.ps1`/`.psm1`/`.cmd` scripts in `tests/check-repo-hygiene.ps1` so Windows PowerShell 5.1 never mis-parses scripts on GBK/Shift-JIS ANSI locales.
+  - Added Check 10 (`Resolve-OneClickPlan` 5-stage transitions, `Set-GpuUlAutoRunConfig`, Desktop `.lnk` creation + `SLDF_RUNAS_USER` binary flag check + removal) and Check 11 (`gpu-ul-gui.ps1 -SmokeTest` headless WinForms + EN/ZH localization render/dispose check) to `tests/Run-Tests.ps1`.
+  - Extended `tests/check-repo-hygiene.ps1` pure-LF / UTF-8 no-BOM / zero-secret guard to `.cmd` launchers.
+
+### Changed
+- Updated `release.ps1` root allowlist to include `GPU-UL.cmd` and `gpu-ul-gui.ps1`, bumped `User-Agent` in `lib/ReleaseSync.ps1` to `GPU-UL/0.2.0`, and refreshed `README.md`, `README.zh-CN.md`, and `docs/architecture.md`.
+
 ## [0.1.1] - 2026-12-31
 
 ### Added

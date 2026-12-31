@@ -19,7 +19,7 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 $skipDirs = @('.git', 'dist', 'work', 'logs', 'usbroot', 'inputs', 'backups', 'certs', '__pycache__')
 $forbiddenExts = @('.bin', '.efi', '.exe', '.dll', '.sys', '.zip', '.tar', '.gz', '.xz', '.7z', '.pfx', '.p12', '.key', '.pem', '.crt', '.cer', '.der', '.auth', '.esl', '.log')
 $forbiddenNames = @('PK', 'KEK', 'db', 'dbx')
-$textExts = @('.ps1', '.psm1', '.psd1', '.md', '.json', '.yml', '.yaml', '.txt', '.gitattributes', '.gitignore')
+$textExts = @('.ps1', '.psm1', '.psd1', '.cmd', '.md', '.json', '.yml', '.yaml', '.txt', '.gitattributes', '.gitignore')
 
 # Construct secret markers dynamically so this script does not self-trigger
 $secPrefix = '-----BEGIN '
@@ -83,6 +83,17 @@ foreach ($f in $allFiles) {
             if ($rawBytes[$i] -eq 0x0D) {
                 $failures += "CRLF DETECTED (must be pure LF): $rel"
                 break
+            }
+        }
+
+        # Enforce pure 7-bit ASCII in .ps1/.psm1/.cmd files so Windows PowerShell 5.1
+        # never mis-decodes UTF-8 without BOM under non-UTF-8 system ANSI codepages (GBK/Shift-JIS).
+        if ($extLower -in @('.ps1', '.psm1', '.cmd')) {
+            for ($i = 0; $i -lt $rawBytes.Length; $i++) {
+                if ($rawBytes[$i] -gt 0x7F) {
+                    $failures += "NON-ASCII BYTE IN SCRIPT (breaks PS5.1 on GBK/Shift-JIS without BOM; put localized strings in lib/i18n.json): $rel"
+                    break
+                }
             }
         }
 

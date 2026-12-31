@@ -1,11 +1,14 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  GPU-UL — Automated Windows orchestration toolkit for physicsdolphin/nv-uefi-unlocker
+  GPU-UL - Automated Windows orchestration toolkit for physicsdolphin/nv-uefi-unlocker
   (Release sync, Secure Boot Route A signing, FAT32/NVUNLOCK deployment, loader.log gate audit,
    Ada OVR SM unlock, zero-Python CUDA multi-SM verification, Scheduled Task, and one-shot BootNext).
 
 .EXAMPLE
+  .\gpu-ul.ps1 oneclick
+  .\gpu-ul.ps1 gui
+  .\gpu-ul.ps1 shortcut -ShortcutAction install
   .\gpu-ul.ps1 status
   .\gpu-ul.ps1 upgrade
   .\gpu-ul.ps1 audit
@@ -16,7 +19,7 @@
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('status', 'sync', 'scan', 'build', 'sign', 'deploy', 'upgrade', 'audit', 'unlock', 'verify', 'auto-task', 'reboot-to-unlock', 'partition-guide', 'help')]
+    [ValidateSet('status', 'sync', 'scan', 'build', 'sign', 'deploy', 'upgrade', 'audit', 'unlock', 'verify', 'auto-task', 'reboot-to-unlock', 'partition-guide', 'oneclick', 'gui', 'shortcut', 'setup', 'help')]
     [string]$Command = 'status',
 
     [string]$ConfigPath = '',
@@ -44,7 +47,14 @@ param(
     [string]$BootHint = '',
     [switch]$Apply,
     [switch]$RebootNow,
-    [int]$RebootDelaySeconds = 5
+    [int]$RebootDelaySeconds = 5,
+    [switch]$RebootUnlock,
+    [switch]$RebuildOnly,
+    [switch]$ConfirmPrompt,
+    [switch]$SkipAutoTaskInstall,
+    [ValidateSet('install', 'remove')]
+    [string]$ShortcutAction = 'install',
+    [string]$ShortcutDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +67,7 @@ $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $RepoRoot 'lib\Media.ps1')
 . (Join-Path $RepoRoot 'lib\CudaVerify.ps1')
 . (Join-Path $RepoRoot 'lib\Automation.ps1')
+. (Join-Path $RepoRoot 'lib\OneClick.ps1')
 
 if ($Command -eq 'help') {
     Get-Help -Full $MyInvocation.MyCommand.Path
@@ -400,5 +411,166 @@ switch ($Command) {
 
     'partition-guide' {
         Show-UnallocatedDiskSpace
+    }
+
+    'gui' {
+        $guiScript = Join-Path $RepoRoot 'gpu-ul-gui.ps1'
+        $guiArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $guiScript)
+        if ($ConfigPath) { $guiArgs += @('-ConfigPath', $ConfigPath) }
+        & powershell.exe @guiArgs
+    }
+
+    'shortcut' {
+        if ($ShortcutAction -eq 'remove') {
+            $removed = Remove-GpuUlDesktopShortcuts -OutDir $ShortcutDir
+            if ($removed.Count -eq 0) {
+                Write-Host "[shortcut] No GPU-UL shortcuts found to remove."
+            } else {
+                foreach ($r in $removed) { Write-Host "[shortcut] Removed: $r" }
+            }
+        } else {
+            $made = Install-GpuUlDesktopShortcuts -RepoRoot $RepoRoot -OutDir $ShortcutDir
+            foreach ($m in $made) {
+                Write-Host ("[shortcut] Created: {0} (RunAs={1})" -f $m.Path, $m.RunAs)
+            }
+        }
+    }
+
+    'setup' {
+        $disc = Get-GpuUlSystemDiscovery -RepoRoot $RepoRoot
+        $savePath = if ($ConfigPath) { $ConfigPath } else { Join-Path $RepoRoot 'config.local.json' }
+        Write-Host "=== GPU-UL Interactive First-Time Setup Wizard ==="
+        Write-Host "  Detected GPU      : $(if ($disc.GpuName) { "$($disc.GpuName) (DEV $($disc.DeviceId))" } else { '(none)' })"
+        if ($disc.Fat32Candidates.Count -gt 0) {
+            Write-Host ("  Candidate FAT32   : " + (($disc.Fat32Candidates | ForEach-Object { "$($_.DriveLetter) [$($_.Label), $($_.SizeMB) MB]" }) -join ', '))
+        } else {
+            Write-Host "  Candidate FAT32   : (none found; run 'gpu-ul.ps1 partition-guide' to create a 512 MB NVUNLOCK volume)"
+        }
+
+        $defWork = if ($cfg.workRoot -and $cfg.workRoot -ne (Join-Path $RepoRoot 'work')) { $cfg.workRoot } else { $disc.SuggestedWorkRoot }
+        $defDrive = if ($cfg.targetDrive) { $cfg.targetDrive } elseif ($disc.Fat32Candidates.Count -gt 0) { $disc.Fat32Candidates[0].DriveLetter } else { 'Z:' }
+        $defDev = if ($cfg.targetDeviceId) { $cfg.targetDeviceId } else { $disc.DeviceId }
+
+        $inWork = Read-Host "Work directory (default: $defWork)"
+        if (-not $inWork.Trim()) { $inWork = $defWork }
+        $inDrive = Read-Host "Target FAT32 drive (default: $defDrive)"
+        if (-not $inDrive.Trim()) { $inDrive = $defDrive }
+        $inDev = Read-Host "GPU PCI Device ID suffix (default: $defDev)"
+        if (-not $inDev.Trim()) { $inDev = $defDev }
+        $inExp = Read-Host "Expected unlocked SM count, 0=auto (default: $($cfg.expectedUnlockedSMs))"
+        $expInt = [int]$cfg.expectedUnlockedSMs
+        if ($inExp.Trim()) { [void][int]::TryParse($inExp.Trim(), [ref]$expInt) }
+
+        $newObj = New-GpuUlConfigObject `
+            -WorkRoot $inWork.Trim() `
+            -TargetDrive $inDrive.Trim() `
+            -Family $effFamily `
+            -ReleaseChannel $effChannel `
+            -PinnedTag $effTag `
+            -TargetDeviceId $inDev.Trim() `
+            -TargetGpcs $effGpcs `
+            -ExpectedUnlockedSMs $expInt `
+            -CertSubject $(if ($effCertSubject) { $effCertSubject } else { $disc.ExistingCertSubj }) `
+            -CertThumbprint $(if ($effCertThumb) { $effCertThumb } else { $disc.ExistingCertThumb }) `
+            -AutoRunSeconds $effAutoRun `
+            -DisableQuadro $effDisableQuadro `
+            -FixBlankStartMenu $effFixStart `
+            -BootNextMatchHint $effBootHint `
+            -AutoTaskDelaySeconds $effTaskDelay
+
+        [void](Save-GpuUlLocalConfig -Path $savePath -ConfigObject $newObj)
+        Write-Host "[setup] Saved local config: $savePath"
+    }
+
+    'oneclick' {
+        if ($RebuildOnly) {
+            Write-Host "=== GPU-UL One-Click Rebuild (build -> sign -> deploy) ==="
+            [void](Invoke-BuildStep)
+            [void](Invoke-SignStep)
+            [void](Invoke-DeployStep)
+            Write-Host "=== REBUILD COMPLETE ==="
+            break
+        }
+
+        if ($RebootUnlock) {
+            Assert-Administrator -ActionName 'one-click UEFI BootNext reboot unlock'
+            if (-not $SkipAutoTaskInstall) {
+                $tStatus = Get-GpuUlAutoTaskStatus
+                if (-not $tStatus.Installed) {
+                    Write-Host "[oneclick] Auto-unlock task not installed; installing GPU-UL-AutoUnlock first ..."
+                    Register-GpuUlAutoTask -RepoRoot $RepoRoot -DelaySeconds $effTaskDelay -ConfigPath $ConfigPath
+                } else {
+                    Write-Host "[oneclick] Auto-unlock task already active ($($tStatus.State))."
+                }
+            }
+
+            $matched = Invoke-RebootToUnlock -TargetDrive $effDrive -MatchHint $effBootHint -BootGuid $BootGuid
+            if ($ConfirmPrompt) {
+                Write-Host ""
+                $ans = Read-Host "Arm one-shot BootNext ($($matched.Identifier)) and reboot in $RebootDelaySeconds s? [Y/N]"
+                if ($ans -notmatch '^[Yy]') {
+                    Write-Host "[oneclick] Cancelled by user. Zero NVRAM changes made."
+                    break
+                }
+            }
+            [void](Invoke-RebootToUnlock -TargetDrive $effDrive -MatchHint $effBootHint -BootGuid $matched.Identifier -Apply -RebootNow -RebootDelaySeconds $RebootDelaySeconds)
+            break
+        }
+
+        $snap = Get-GpuUlLiveSnapshot -RepoRoot $RepoRoot -ConfigPath $ConfigPath -WorkRootOverride $WorkRoot -IncludeFastCuda
+        $plan = Resolve-OneClickPlan -Snapshot $snap
+        Write-Host "=== GPU-UL Smart One-Click ==="
+        Write-Host "  Stage      : $($plan.Stage)"
+        Write-Host "  Status     : $($plan.TitleEn)"
+        Write-Host "  Next Action: $($plan.DetailEn)"
+        Write-Host ""
+
+        switch ($plan.Stage) {
+            'InitConfig' {
+                Write-Host "[oneclick] Launching interactive setup wizard ..."
+                & $MyInvocation.MyCommand.Path setup -ConfigPath $ConfigPath
+            }
+            'SyncAndDeploy' {
+                Write-Host "[oneclick] Running full sync -> build -> sign -> deploy ..."
+                $syncRes = Invoke-SyncStep
+                [void](Invoke-BuildStep -ResolvedTag $syncRes.Tag)
+                [void](Invoke-SignStep)
+                [void](Invoke-DeployStep)
+            }
+            'AlreadyUnlocked' {
+                Write-Host "[oneclick] Already unlocked; running independent CUDA verification ..."
+                $res = Invoke-CudaSmVerify -ExpectedSmCount $effExpectedSMs
+                Write-Host ("  CUDA SMs={0} ({1} cores) | distinct %smid={2} | errors={3} | {4} ms | PASS={5}" -f $res.SmCount, $res.CudaCores, $res.DistinctSmids, $res.ErrorCount, $res.ElapsedMs, $res.Passed)
+                if (-not $res.Passed) { exit 1 }
+            }
+            'UnlockNow' {
+                Write-Host "[oneclick] Triggering audit + Ada OVR unlock ..."
+                $argsArr = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path, 'unlock')
+                if ($ConfigPath) { $argsArr += @('-ConfigPath', $ConfigPath) }
+                if (Test-IsAdministrator) {
+                    & powershell.exe @argsArr
+                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                } else {
+                    $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $argsArr -Verb RunAs -PassThru -Wait
+                    if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+                }
+            }
+            'RebootToUnlock' {
+                $ans = Read-Host "Launch one-click BootNext reboot to unlock now? [Y/N]"
+                if ($ans -match '^[Yy]') {
+                    $argsArr = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path, 'oneclick', '-RebootUnlock')
+                    if ($ConfigPath) { $argsArr += @('-ConfigPath', $ConfigPath) }
+                    if (Test-IsAdministrator) {
+                        & powershell.exe @argsArr
+                        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                    } else {
+                        $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $argsArr -Verb RunAs -PassThru -Wait
+                        if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+                    }
+                } else {
+                    Write-Host "[oneclick] Skipped reboot."
+                }
+            }
+        }
     }
 }

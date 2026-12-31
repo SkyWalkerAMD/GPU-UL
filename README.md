@@ -15,6 +15,10 @@
 
 | Command | Purpose | Safety Guardrails |
 | --- | --- | --- |
+| **`GPU-UL.cmd`** / `gpu-ul.ps1 gui` | **Double-click native Windows visual console** (EN/ZH toggle, live status card, one-click buttons, non-blocking log viewer, setup wizard) | Zero external dependencies (WinForms built into Windows); elevates via UAC only when needed |
+| `gpu-ul.ps1 oneclick` | **Smart one-click state machine** — auto-detects stage (`InitConfig` → `SyncAndDeploy` → `RebootToUnlock` → `UnlockNow` → `AlreadyUnlocked`) | Prompts before NVRAM writes or reboots; reuses all safety gates |
+| `gpu-ul.ps1 shortcut` | Create/remove Desktop shortcuts (`GPU-UL Console.lnk` + UAC `GPU-UL One-Click Reboot Unlock.lnk`) | Reboot shortcut always previews matched firmware GUID and confirms before rebooting |
+| `gpu-ul.ps1 setup` | Interactive first-time setup wizard (auto-detects non-`C:` work drive, FAT32 target, NVIDIA GPU DeviceID, and Route A cert) | Writes gitignored `config.local.json` only |
 | `gpu-ul.ps1 sync` | Fetch upstream `nv-uefi-unlocker` + `ssdiag` (`-Tag`, `-Channel prerelease\|stable`) | Dual-layer SHA-256 verification (outer `SHA256SUMS.*` + inner `SHA256SUMS.txt`) |
 | `gpu-ul.ps1 scan` | Run read-only `ssdiag` scan and parse `GPC×TPC` matrix (`[REC]`/`[OFF]`/`[DEF]`, max OVR SM/CUDA ceiling, Secure Boot / HVCI / SDEV) | Strictly read-only, zero GPU writes |
 | `gpu-ul.ps1 build` | Invoke upstream `make-usbroot.ps1` non-interactively (`-Family`, `-AutoRunSeconds`, `-DisableQuadro`) | Cleanly handles `tx.ini` vs markers without mixing formats |
@@ -30,7 +34,14 @@
 
 ---
 
-## Quick Start (Windows PowerShell 5.1 & 7.x)
+## Quick Start (One-Click GUI or PowerShell 5.1 / 7.x CLI)
+
+### Option A — One-Click Visual Console (Zero CLI Required)
+1. **Double-click `GPU-UL.cmd`** in the repository root (opens the native Windows WinForms console with instant **EN / 中文** switching).
+2. Click **Setup Wizard** (auto-detects non-`C:` work folder, FAT32 drive, and NVIDIA GPU Device ID) → click **Smart One-Click** (guides you step-by-step from sync/sign/deploy → reboot unlock → CUDA verification).
+3. Click **Desktop Shortcuts** (or run `.\gpu-ul.ps1 shortcut`) to place **`GPU-UL Console.lnk`** and **`GPU-UL One-Click Reboot Unlock.lnk`** on your Desktop for single-click daily use.
+
+### Option B — CLI Workflow (Windows PowerShell 5.1 & 7.x)
 
 ### 1. Create Local Config (Never Committed)
 Copy `config.example.json` to `config.local.json` (gitignored) and set a non-`C:` work directory and target FAT32 drive:

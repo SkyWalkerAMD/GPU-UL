@@ -15,6 +15,8 @@ $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 . (Join-Path $RepoRoot 'lib\Signing.ps1')
 . (Join-Path $RepoRoot 'lib\Media.ps1')
 . (Join-Path $RepoRoot 'lib\CudaVerify.ps1')
+. (Join-Path $RepoRoot 'lib\Automation.ps1')
+. (Join-Path $RepoRoot 'lib\OneClick.ps1')
 
 $passed = 0
 $failed = 0
@@ -377,6 +379,61 @@ Invoke-TestCase 'Check 08 - Get-GpuUlConfig precedence (defaults < file < env < 
         $env:GPU_UL_WORK_ROOT = $oldEnv
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+# Check 10: One-Click state machine, config writer, and desktop shortcuts (.lnk + RunAs flag)
+Invoke-TestCase 'Check 10 - OneClick state machine, AutoRun config, and Desktop shortcuts' {
+    $s1 = [pscustomobject]@{ ConfigPresent = $false; TargetDrive = ''; ActiveRelease = ''; TargetEfiExists = $false; LoaderLogPassed = $false; ExpectedUnlockedSMs = 0; LiveCudaSMs = 0; LiveCudaCores = 0 }
+    Assert-Equal (Resolve-OneClickPlan -Snapshot $s1).Stage 'InitConfig' 'missing config -> InitConfig'
+
+    $s2 = [pscustomobject]@{ ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $false; LoaderLogPassed = $false; ExpectedUnlockedSMs = 78; LiveCudaSMs = 76; LiveCudaCores = 9728 }
+    Assert-Equal (Resolve-OneClickPlan -Snapshot $s2).Stage 'SyncAndDeploy' 'missing EFI -> SyncAndDeploy'
+
+    $s3 = [pscustomobject]@{ ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $true; LoaderLogPassed = $false; ExpectedUnlockedSMs = 78; LiveCudaSMs = 76; LiveCudaCores = 9728 }
+    Assert-Equal (Resolve-OneClickPlan -Snapshot $s3).Stage 'RebootToUnlock' 'normal boot -> RebootToUnlock'
+
+    $s4 = [pscustomobject]@{ ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $true; LoaderLogPassed = $true; ExpectedUnlockedSMs = 78; LiveCudaSMs = 76; LiveCudaCores = 9728 }
+    Assert-Equal (Resolve-OneClickPlan -Snapshot $s4).Stage 'UnlockNow' 'UEFI unlocked + stock SMs -> UnlockNow'
+
+    $s5 = [pscustomobject]@{ ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc7'; TargetEfiExists = $true; LoaderLogPassed = $true; ExpectedUnlockedSMs = 78; LiveCudaSMs = 78; LiveCudaCores = 9984 }
+    Assert-Equal (Resolve-OneClickPlan -Snapshot $s5).Stage 'AlreadyUnlocked' 'UEFI unlocked + expanded SMs -> AlreadyUnlocked'
+
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-oneclick-test-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    try {
+        # Config writer + AutoRunSeconds update
+        $cfgFile = Join-Path $tmp 'local.json'
+        $obj = New-GpuUlConfigObject -WorkRoot 'E:\work' -TargetDrive 'Z:' -AutoRunSeconds 0
+        [void](Save-GpuUlLocalConfig -Path $cfgFile -ConfigObject $obj)
+        [void](Set-GpuUlAutoRunConfig -ConfigPath $cfgFile -AutoRunSeconds 3)
+        $reloaded = (Get-Content -LiteralPath $cfgFile -Raw -Encoding UTF8) | ConvertFrom-Json
+        Assert-Equal $reloaded.autoRunSeconds 3 'autoRunSeconds updated to 3'
+
+        # Desktop shortcuts creation, SLDF_RUNAS_USER byte check, and removal
+        $made = Install-GpuUlDesktopShortcuts -RepoRoot $RepoRoot -OutDir $tmp
+        Assert-True ($made -is [array]) 'Install-GpuUlDesktopShortcuts returns array'
+        Assert-Equal $made.Count 2 '2 shortcuts created'
+
+        $consoleBytes = [IO.File]::ReadAllBytes($made[0].Path)
+        $rebootBytes = [IO.File]::ReadAllBytes($made[1].Path)
+        Assert-True (($consoleBytes[0x15] -band 0x20) -eq 0) 'Console shortcut must NOT force RunAs'
+        Assert-True (($rebootBytes[0x15] -band 0x20) -eq 0x20) 'Reboot Unlock shortcut MUST set RunAs flag (0x20)'
+
+        $removed = Remove-GpuUlDesktopShortcuts -OutDir $tmp
+        Assert-Equal $removed.Count 2 '2 shortcuts removed cleanly'
+        Assert-True (-not (Test-Path -LiteralPath $made[0].Path)) 'Console shortcut deleted'
+        Assert-True (-not (Test-Path -LiteralPath $made[1].Path)) 'Reboot shortcut deleted'
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Check 11: WinForms GUI headless smoke test (EN/ZH localization + snapshot render + clean dispose)
+Invoke-TestCase 'Check 11 - WinForms GUI headless smoke test (EN/ZH + clean dispose)' {
+    $psExe = (Get-Process -Id $PID).Path
+    $guiOut = (& $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'gpu-ul-gui.ps1') -SmokeTest 2>&1) | Out-String
+    Assert-Equal $LASTEXITCODE 0 ("gpu-ul-gui.ps1 -SmokeTest exit code: $guiOut")
+    Assert-True ($guiOut -match '\[PASS\] GPU-UL WinForms GUI smoke test passed') 'GUI smoke pass banner'
 }
 
 # Check 09 (optional): Live CUDA multi-SM verification

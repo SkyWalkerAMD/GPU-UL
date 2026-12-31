@@ -15,6 +15,10 @@
 
 | 命令 | 用途 | 内置安全护栏 |
 | --- | --- | --- |
+| **`GPU-UL.cmd`** / `gpu-ul.ps1 gui` | **双击打开 Windows 原生图形控制台**（中英文一键切换、实时状态卡片、一键大按钮、非阻塞实时日志、首次向导） | 零外部依赖（基于 Windows 原生 WinForms）；普通权限启动，仅在需要提权时触发 UAC |
+| `gpu-ul.ps1 oneclick` | **智能一键状态机** —— 自动识别当前阶段（`InitConfig` → `SyncAndDeploy` → `RebootToUnlock` → `UnlockNow` → `AlreadyUnlocked`） | 写 NVRAM 或重启前强确认；完整复用所有只读预检与防重试锁 |
+| `gpu-ul.ps1 shortcut` | 在桌面一键创建/卸载双快捷方式（`GPU-UL Console.lnk` + 自动提权 `GPU-UL One-Click Reboot Unlock.lnk`） | 一键重启快捷方式先展示命中的固件 GUID 并二次确认，绝不改永久默认启动项 |
+| `gpu-ul.ps1 setup` | 交互式首次配置向导（自动探测非 `C:` 工作盘、FAT32 解锁盘符、NVIDIA GPU DeviceID 与已有 Route A 证书） | 仅写入被 `.gitignore` 忽略的 `config.local.json` |
 | `gpu-ul.ps1 sync` | 拉取上游 `nv-uefi-unlocker` 与 `ssdiag`（支持 `-Tag`、`-Channel prerelease\|stable`） | 外层 `SHA256SUMS.*` + 内层 `SHA256SUMS.txt` 双层强校验 |
 | `gpu-ul.ps1 scan` | 运行只读 `ssdiag` 扫描并解析 `GPC×TPC` 矩阵（`[REC]`/`[OFF]`/`[DEF]`、OVR SM/CUDA 上限、Secure Boot / HVCI / SDEV） | 纯只读操作，零 GPU 寄存器写入 |
 | `gpu-ul.ps1 build` | 非交互调用上游 `make-usbroot.ps1`（支持 `-Family`、`-AutoRunSeconds`、`-DisableQuadro`） | 规范处理 `tx.ini` 与旧标记文件，避免混用冲突 |
@@ -30,7 +34,14 @@
 
 ---
 
-## 快速上手（兼容 Windows PowerShell 5.1 与 PowerShell 7.x）
+## 快速上手（一键图形面板 或 PowerShell 5.1 / 7.x 命令行）
+
+### 方式一：双击一键图形控制台（免敲命令）
+1. 在仓库根目录直接 **双击 `GPU-UL.cmd`** 打开 Windows 原生图形界面（右上角支持 **中文 / EN** 实时切换）。
+2. 首次使用点击 **「首次配置向导」**（自动探测非 `C:` 盘工作目录、FAT32 解锁盘与显卡 Device ID）→ 点击 **「一键智能执行」** 即可按当前状态自动推进同步/签名/部署、重启解锁或 CUDA 验收。
+3. 点击 **「生成桌面快捷方式」**（或运行 `.\gpu-ul.ps1 shortcut`），在桌面生成 **`GPU-UL Console.lnk`** 与 **`GPU-UL One-Click Reboot Unlock.lnk`**，日常一键重启解锁。
+
+### 方式二：命令行全流程（兼容 Windows PowerShell 5.1 与 PowerShell 7.x）
 
 ### 1. 创建本机私密配置（不入库）
 将 `config.example.json` 复制为已 `.gitignore` 忽略的 `config.local.json`，指定非 `C:` 盘的工作目录与目标 FAT32 盘符：

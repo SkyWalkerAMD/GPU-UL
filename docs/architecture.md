@@ -52,3 +52,17 @@ Configuration is loaded in `lib/Common.ps1` in increasing priority:
 2. `config.local.json` (gitignored, or `-ConfigPath <file>`)
 3. Environment variable `GPU_UL_WORK_ROOT` (for `workRoot`)
 4. Explicit CLI parameters passed to `gpu-ul.ps1`
+
+## 4. One-Click State Machine & Native Visual Console (`v0.2.0`)
+
+`lib/OneClick.ps1` exposes `Get-GpuUlLiveSnapshot` and `Resolve-OneClickPlan`, providing a deterministic 5-stage state machine shared by both the CLI (`gpu-ul.ps1 oneclick`) and the native Windows WinForms console (`gpu-ul-gui.ps1`, double-clicked via `GPU-UL.cmd`):
+
+| Stage | Condition | Recommended Action |
+| --- | --- | --- |
+| `InitConfig` | `config.local.json` absent or `targetDrive` unset | Run Setup Wizard (auto-discovers non-`C:` work root, FAT32 volumes, GPU Device ID) |
+| `SyncAndDeploy` | No synced release or `<TargetDrive>\EFI\BOOT\BOOTX64.EFI` missing | Run full `sync -> build -> sign -> deploy` |
+| `UnlockNow` | Fresh `<TargetDrive>\loader.log` passed 5 gates and live SMs < expected | Run elevated `audit -> unlock -> verify` |
+| `AlreadyUnlocked` | Fresh `loader.log` passed and live CUDA SMs >= expected | Run standalone zero-Python `nvcuda.dll` verification |
+| `RebootToUnlock` | Signed media ready on a normal boot | Ensure AutoTask ready, preview matched firmware GUID, confirm, arm one-shot `BootNext` |
+
+Desktop shortcuts (`gpu-ul.ps1 shortcut`) create `GPU-UL Console.lnk` (non-elevated; elevates via UAC on demand) and `GPU-UL One-Click Reboot Unlock.lnk` (with Shell Link Header `SLDF_RUNAS_USER` bit `0x20` at offset `0x15` and interactive confirmation before rebooting).
