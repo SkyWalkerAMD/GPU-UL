@@ -11,7 +11,7 @@ function Get-UpstreamReleaseMetadata {
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{
-        'User-Agent' = 'GPU-UL/0.2.0 (PowerShell)'
+        'User-Agent' = 'GPU-UL/0.2.1 (PowerShell)'
         'Accept'     = 'application/vnd.github+json'
     }
 

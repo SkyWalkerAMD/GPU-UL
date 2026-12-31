@@ -2,6 +2,17 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.1] - 2026-12-31
+
+### Fixed
+- **Critical PowerShell 5.1 WinForms Async Stdout Deadlock**: Replaced PowerShell scriptblock `DataReceivedEventHandler` delegates in `gpu-ul-gui.ps1` with a compiled native C# `GpuUl.AsyncProcessRunner` (`lib/OneClick.ps1`), eliminating background-thread Runspace stalls that silently dropped child stdout and left GUI buttons permanently disabled on Windows PowerShell 5.1.
+- **Child Stdin Hang Prevention & Error-Safe Button Restore**: Closed child `StandardInput` immediately on launch so sub-scripts never hang waiting for interactive input in hidden windows, and wrapped post-task `Refresh-GuiState` in `try/finally` so buttons always unlock cleanly.
+- **High-DPI Layout Polish**: Switched `gpu-ul-gui.ps1` and the Setup Wizard to `AutoScaleMode = 'Dpi'`, widened the console (`1020x680`) and secondary `FlowLayoutPanel` controls so Chinese/English labels (`应用重签`, `UEFI 倒计时`, `刷新状态`) never wrap, clip, or lose contrast at 125%–150% DPI.
+
+### Added
+- **Stop Task & Partition Guide Buttons**: Added a live red **Stop / 停止任务** button to cancel long-running background tasks on demand, a **Partition Guide / 磁盘分区向导** button directly in the GUI, and live detected FAT32 volume hints inside the Setup Wizard.
+- **Anti-Deadlock Regression Test (Check 11)**: Extended `tests/Run-Tests.ps1` Check 11 to stream 200 lines (~12 KB > 4 KB pipe buffer) through `GpuUl.AsyncProcessRunner` and assert 100% capture with zero hang on both Windows PowerShell 5.1 and PowerShell 7.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

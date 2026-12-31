@@ -48,11 +48,12 @@ function Get-UiText {
 
 function Build-GpuUlGuiForm {
     $form = New-Object System.Windows.Forms.Form
-    $form.Size = New-Object System.Drawing.Size(920, 680)
-    $form.MinimumSize = New-Object System.Drawing.Size(860, 620)
+    $form.AutoScaleMode = 'Dpi'
+    $form.ClientSize = New-Object System.Drawing.Size(1020, 680)
+    $form.MinimumSize = New-Object System.Drawing.Size(980, 620)
     $form.StartPosition = 'CenterScreen'
     $form.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
-    $form.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)
+    $form.Font = New-Object System.Drawing.Font('Segoe UI', 9.0)
 
     # Top Header Panel
     $header = New-Object System.Windows.Forms.Panel
@@ -62,10 +63,10 @@ function Build-GpuUlGuiForm {
     $form.Controls.Add($header)
 
     $lblBrand = New-Object System.Windows.Forms.Label
-    $lblBrand.Text = 'GPU-UL v0.2.0'
+    $lblBrand.Text = 'GPU-UL v0.2.1'
     $lblBrand.ForeColor = [System.Drawing.Color]::White
-    $lblBrand.Font = New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Bold)
-    $lblBrand.Location = New-Object System.Drawing.Point(18, 16)
+    $lblBrand.Font = New-Object System.Drawing.Font('Segoe UI', 13.5, [System.Drawing.FontStyle]::Bold)
+    $lblBrand.Location = New-Object System.Drawing.Point(18, 17)
     $lblBrand.AutoSize = $true
     $header.Controls.Add($lblBrand)
 
@@ -73,34 +74,36 @@ function Build-GpuUlGuiForm {
     $lblBadge.Text = '...'
     $lblBadge.ForeColor = [System.Drawing.Color]::White
     $lblBadge.BackColor = [System.Drawing.Color]::FromArgb(51, 65, 85)
-    $lblBadge.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
-    $lblBadge.Location = New-Object System.Drawing.Point(185, 19)
-    $lblBadge.Size = New-Object System.Drawing.Size(290, 25)
+    $lblBadge.Font = New-Object System.Drawing.Font('Segoe UI', 9.0, [System.Drawing.FontStyle]::Bold)
+    $lblBadge.Location = New-Object System.Drawing.Point(185, 18)
+    $lblBadge.Size = New-Object System.Drawing.Size(340, 26)
     $lblBadge.TextAlign = 'MiddleCenter'
     $header.Controls.Add($lblBadge)
 
     $btnLang = New-Object System.Windows.Forms.Button
-    $btnLang.Size = New-Object System.Drawing.Size(110, 32)
-    $btnLang.Location = New-Object System.Drawing.Point(665, 15)
+    $btnLang.Size = New-Object System.Drawing.Size(112, 32)
+    $btnLang.Location = New-Object System.Drawing.Point(770, 15)
     $btnLang.Anchor = 'Top, Right'
     $btnLang.FlatStyle = 'Flat'
+    $btnLang.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
     $btnLang.BackColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
     $btnLang.ForeColor = [System.Drawing.Color]::White
     $header.Controls.Add($btnLang)
 
     $btnRefresh = New-Object System.Windows.Forms.Button
-    $btnRefresh.Size = New-Object System.Drawing.Size(110, 32)
-    $btnRefresh.Location = New-Object System.Drawing.Point(785, 15)
+    $btnRefresh.Size = New-Object System.Drawing.Size(112, 32)
+    $btnRefresh.Location = New-Object System.Drawing.Point(892, 15)
     $btnRefresh.Anchor = 'Top, Right'
     $btnRefresh.FlatStyle = 'Flat'
-    $btnRefresh.BackColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
+    $btnRefresh.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+    $btnRefresh.BackColor = [System.Drawing.Color]::FromArgb(51, 65, 85)
     $btnRefresh.ForeColor = [System.Drawing.Color]::White
     $header.Controls.Add($btnRefresh)
 
     # Status Card GroupBox
     $grpStatus = New-Object System.Windows.Forms.GroupBox
     $grpStatus.Location = New-Object System.Drawing.Point(16, 74)
-    $grpStatus.Size = New-Object System.Drawing.Size(872, 168)
+    $grpStatus.Size = New-Object System.Drawing.Size(988, 168)
     $grpStatus.Anchor = 'Top, Left, Right'
     $grpStatus.BackColor = [System.Drawing.Color]::White
     $form.Controls.Add($grpStatus)
@@ -113,15 +116,15 @@ function Build-GpuUlGuiForm {
         $y = 24 + ($i * 23)
         $lk = New-Object System.Windows.Forms.Label
         $lk.Location = New-Object System.Drawing.Point(14, $y)
-        $lk.Size = New-Object System.Drawing.Size(150, 20)
+        $lk.Size = New-Object System.Drawing.Size(156, 20)
         $lk.ForeColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
-        $lk.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+        $lk.Font = New-Object System.Drawing.Font('Segoe UI', 9.0, [System.Drawing.FontStyle]::Bold)
         $grpStatus.Controls.Add($lk)
         $lblKeys[$k] = $lk
 
         $lv = New-Object System.Windows.Forms.Label
-        $lv.Location = New-Object System.Drawing.Point(170, $y)
-        $lv.Size = New-Object System.Drawing.Size(686, 20)
+        $lv.Location = New-Object System.Drawing.Point(176, $y)
+        $lv.Size = New-Object System.Drawing.Size(796, 20)
         $lv.Anchor = 'Top, Left, Right'
         $lv.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
         $grpStatus.Controls.Add($lv)
@@ -130,8 +133,8 @@ function Build-GpuUlGuiForm {
 
     # Primary One-Click Action Bar
     $pnlPrimary = New-Object System.Windows.Forms.FlowLayoutPanel
-    $pnlPrimary.Location = New-Object System.Drawing.Point(16, 252)
-    $pnlPrimary.Size = New-Object System.Drawing.Size(872, 48)
+    $pnlPrimary.Location = New-Object System.Drawing.Point(16, 250)
+    $pnlPrimary.Size = New-Object System.Drawing.Size(988, 48)
     $pnlPrimary.Anchor = 'Top, Left, Right'
     $pnlPrimary.WrapContents = $false
     $form.Controls.Add($pnlPrimary)
@@ -151,64 +154,67 @@ function Build-GpuUlGuiForm {
         return $btn
     }
 
-    $btnSmart   = New-ActionButton -Width 218 -Red 22  -Green 163 -Blue 74
-    $btnReboot  = New-ActionButton -Width 218 -Red 37  -Green 99  -Blue 235
-    $btnUpgrade = New-ActionButton -Width 205 -Red 79  -Green 70  -Blue 229
-    $btnVerify  = New-ActionButton -Width 200 -Red 13  -Green 148 -Blue 136
+    $btnSmart   = New-ActionButton -Width 224 -Red 22  -Green 163 -Blue 74
+    $btnReboot  = New-ActionButton -Width 224 -Red 37  -Green 99  -Blue 235
+    $btnUpgrade = New-ActionButton -Width 214 -Red 79  -Green 70  -Blue 229
+    $btnVerify  = New-ActionButton -Width 204 -Red 13  -Green 148 -Blue 136
+    $btnStop    = New-ActionButton -Width 82  -Red 220 -Green 38  -Blue 38
+    $btnStop.Enabled = $false
+
     [void]$pnlPrimary.Controls.Add($btnSmart)
     [void]$pnlPrimary.Controls.Add($btnReboot)
     [void]$pnlPrimary.Controls.Add($btnUpgrade)
     [void]$pnlPrimary.Controls.Add($btnVerify)
+    [void]$pnlPrimary.Controls.Add($btnStop)
 
-    # Secondary Controls Row
-    $pnlSec = New-Object System.Windows.Forms.Panel
-    $pnlSec.Location = New-Object System.Drawing.Point(16, 306)
-    $pnlSec.Size = New-Object System.Drawing.Size(872, 42)
+    # Secondary Controls Row (FlowLayoutPanel avoids HiDPI wrap/clip issues)
+    $pnlSec = New-Object System.Windows.Forms.FlowLayoutPanel
+    $pnlSec.Location = New-Object System.Drawing.Point(16, 304)
+    $pnlSec.Size = New-Object System.Drawing.Size(988, 42)
     $pnlSec.Anchor = 'Top, Left, Right'
+    $pnlSec.WrapContents = $false
     $form.Controls.Add($pnlSec)
 
-    $btnWizard = New-Object System.Windows.Forms.Button
-    $btnWizard.Location = New-Object System.Drawing.Point(0, 5)
-    $btnWizard.Size = New-Object System.Drawing.Size(118, 30)
-    $pnlSec.Controls.Add($btnWizard)
+    function New-ToolButton {
+        param([int]$Width)
+        $tb = New-Object System.Windows.Forms.Button
+        $tb.Size = New-Object System.Drawing.Size($Width, 32)
+        $tb.Margin = New-Object System.Windows.Forms.Padding(0, 4, 6, 4)
+        $tb.UseVisualStyleBackColor = $true
+        return $tb
+    }
 
-    $btnAutoTask = New-Object System.Windows.Forms.Button
-    $btnAutoTask.Location = New-Object System.Drawing.Point(126, 5)
-    $btnAutoTask.Size = New-Object System.Drawing.Size(156, 30)
-    $pnlSec.Controls.Add($btnAutoTask)
-
-    $btnShortcut = New-Object System.Windows.Forms.Button
-    $btnShortcut.Location = New-Object System.Drawing.Point(290, 5)
-    $btnShortcut.Size = New-Object System.Drawing.Size(140, 30)
-    $pnlSec.Controls.Add($btnShortcut)
+    $btnWizard    = New-ToolButton -Width 112
+    $btnPartGuide = New-ToolButton -Width 112
+    $btnAutoTask  = New-ToolButton -Width 142
+    $btnShortcut  = New-ToolButton -Width 136
 
     $lblAutoRun = New-Object System.Windows.Forms.Label
-    $lblAutoRun.Location = New-Object System.Drawing.Point(440, 11)
-    $lblAutoRun.Size = New-Object System.Drawing.Size(118, 20)
+    $lblAutoRun.Size = New-Object System.Drawing.Size(88, 32)
+    $lblAutoRun.Margin = New-Object System.Windows.Forms.Padding(4, 4, 2, 4)
     $lblAutoRun.TextAlign = 'MiddleRight'
-    $pnlSec.Controls.Add($lblAutoRun)
 
     $cmbAutoRun = New-Object System.Windows.Forms.ComboBox
-    $cmbAutoRun.Location = New-Object System.Drawing.Point(562, 7)
-    $cmbAutoRun.Size = New-Object System.Drawing.Size(148, 26)
+    $cmbAutoRun.Size = New-Object System.Drawing.Size(180, 28)
+    $cmbAutoRun.Margin = New-Object System.Windows.Forms.Padding(0, 7, 6, 4)
     $cmbAutoRun.DropDownStyle = 'DropDownList'
-    $pnlSec.Controls.Add($cmbAutoRun)
 
-    $btnApplyAR = New-Object System.Windows.Forms.Button
-    $btnApplyAR.Location = New-Object System.Drawing.Point(716, 5)
-    $btnApplyAR.Size = New-Object System.Drawing.Size(80, 30)
-    $pnlSec.Controls.Add($btnApplyAR)
+    $btnApplyAR = New-ToolButton -Width 92
+    $btnClear   = New-ToolButton -Width 82
 
-    $btnClear = New-Object System.Windows.Forms.Button
-    $btnClear.Location = New-Object System.Drawing.Point(802, 5)
-    $btnClear.Size = New-Object System.Drawing.Size(70, 30)
-    $btnClear.Anchor = 'Top, Right'
-    $pnlSec.Controls.Add($btnClear)
+    [void]$pnlSec.Controls.Add($btnWizard)
+    [void]$pnlSec.Controls.Add($btnPartGuide)
+    [void]$pnlSec.Controls.Add($btnAutoTask)
+    [void]$pnlSec.Controls.Add($btnShortcut)
+    [void]$pnlSec.Controls.Add($lblAutoRun)
+    [void]$pnlSec.Controls.Add($cmbAutoRun)
+    [void]$pnlSec.Controls.Add($btnApplyAR)
+    [void]$pnlSec.Controls.Add($btnClear)
 
     # Live Output Log Box
     $grpLog = New-Object System.Windows.Forms.GroupBox
-    $grpLog.Location = New-Object System.Drawing.Point(16, 354)
-    $grpLog.Size = New-Object System.Drawing.Size(872, 274)
+    $grpLog.Location = New-Object System.Drawing.Point(16, 352)
+    $grpLog.Size = New-Object System.Drawing.Size(988, 312)
     $grpLog.Anchor = 'Top, Bottom, Left, Right'
     $form.Controls.Add($grpLog)
 
@@ -224,34 +230,35 @@ function Build-GpuUlGuiForm {
     $grpLog.Controls.Add($txtLog)
 
     return [pscustomobject]@{
-        Form        = $form
-        LblBadge    = $lblBadge
-        BtnLang     = $btnLang
-        BtnRefresh  = $btnRefresh
-        GrpStatus   = $grpStatus
-        GrpLog      = $grpLog
-        LblKeys     = $lblKeys
-        LblVals     = $lblVals
-        BtnSmart    = $btnSmart
-        BtnReboot   = $btnReboot
-        BtnUpgrade  = $btnUpgrade
-        BtnVerify   = $btnVerify
-        BtnWizard   = $btnWizard
-        BtnAutoTask = $btnAutoTask
-        BtnShortcut = $btnShortcut
-        LblAutoRun  = $lblAutoRun
-        CmbAutoRun  = $cmbAutoRun
-        BtnApplyAR  = $btnApplyAR
-        BtnClear    = $btnClear
-        TxtLog      = $txtLog
+        Form         = $form
+        LblBadge     = $lblBadge
+        BtnLang      = $btnLang
+        BtnRefresh   = $btnRefresh
+        GrpStatus    = $grpStatus
+        GrpLog       = $grpLog
+        LblKeys      = $lblKeys
+        LblVals      = $lblVals
+        BtnSmart     = $btnSmart
+        BtnReboot    = $btnReboot
+        BtnUpgrade   = $btnUpgrade
+        BtnVerify    = $btnVerify
+        BtnStop      = $btnStop
+        BtnWizard    = $btnWizard
+        BtnPartGuide = $btnPartGuide
+        BtnAutoTask  = $btnAutoTask
+        BtnShortcut  = $btnShortcut
+        LblAutoRun   = $lblAutoRun
+        CmbAutoRun   = $cmbAutoRun
+        BtnApplyAR   = $btnApplyAR
+        BtnClear     = $btnClear
+        TxtLog       = $txtLog
     }
 }
 
 $ui = Build-GpuUlGuiForm
 $script:LastSnapshot = $null
 $script:LastPlan = $null
-$script:ActiveProcess = $null
-$script:LogQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+$script:ActiveRunner = $null
 $script:CliPath = Join-Path $RepoRoot 'gpu-ul.ps1'
 
 function Append-GuiLog {
@@ -277,7 +284,9 @@ function Apply-Localization {
     $ui.BtnReboot.Text = Get-UiText 'RebootBtn'
     $ui.BtnUpgrade.Text = Get-UiText 'UpgradeBtn'
     $ui.BtnVerify.Text = Get-UiText 'VerifyBtn'
+    $ui.BtnStop.Text = Get-UiText 'StopBtn'
     $ui.BtnWizard.Text = Get-UiText 'WizardBtn'
+    $ui.BtnPartGuide.Text = Get-UiText 'PartGuideBtn'
     $ui.BtnShortcut.Text = Get-UiText 'ShortcutBtn'
     $ui.BtnClear.Text = Get-UiText 'ClearLogBtn'
     $ui.LblAutoRun.Text = Get-UiText 'AutoRunLabel'
@@ -346,38 +355,57 @@ function Render-Snapshot {
 
 function Refresh-GuiState {
     param([switch]$SkipCuda)
-    $snap = Get-GpuUlLiveSnapshot -RepoRoot $RepoRoot -ConfigPath $ConfigPath -IncludeFastCuda:(-not $SkipCuda)
-    $plan = Resolve-OneClickPlan -Snapshot $snap
-    $script:LastSnapshot = $snap
-    $script:LastPlan = $plan
-    Render-Snapshot -Snap $snap -Plan $plan
+    try {
+        $snap = Get-GpuUlLiveSnapshot -RepoRoot $RepoRoot -ConfigPath $ConfigPath -IncludeFastCuda:(-not $SkipCuda)
+        $plan = Resolve-OneClickPlan -Snapshot $snap
+        $script:LastSnapshot = $snap
+        $script:LastPlan = $plan
+        Render-Snapshot -Snap $snap -Plan $plan
+    } catch {
+        Append-GuiLog ("[refresh] ERROR: " + $_.Exception.Message)
+    }
 }
 
 function Set-UiButtonsEnabled {
     param([bool]$Enabled)
-    foreach ($b in @($ui.BtnSmart, $ui.BtnReboot, $ui.BtnUpgrade, $ui.BtnVerify, $ui.BtnWizard, $ui.BtnAutoTask, $ui.BtnShortcut, $ui.BtnApplyAR, $ui.BtnRefresh)) {
+    foreach ($b in @($ui.BtnSmart, $ui.BtnReboot, $ui.BtnUpgrade, $ui.BtnVerify, $ui.BtnWizard, $ui.BtnPartGuide, $ui.BtnAutoTask, $ui.BtnShortcut, $ui.BtnApplyAR, $ui.BtnRefresh)) {
         $b.Enabled = $Enabled
     }
+    $ui.BtnStop.Enabled = (-not $Enabled)
 }
 
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 100
+$timer.Interval = 80
 $timer.Add_Tick({
-    $line = $null
-    while ($script:LogQueue.TryDequeue([ref]$line)) {
-        Append-GuiLog $line
-    }
-    if ($null -ne $script:ActiveProcess -and $script:ActiveProcess.HasExited) {
-        $rc = $script:ActiveProcess.ExitCode
-        $script:ActiveProcess.Dispose()
-        $script:ActiveProcess = $null
+    if ($null -eq $script:ActiveRunner) {
         $timer.Stop()
-        while ($script:LogQueue.TryDequeue([ref]$line)) {
+        Set-UiButtonsEnabled -Enabled $true
+        return
+    }
+
+    $line = $null
+    $drained = 0
+    while ($drained -lt 100 -and $script:ActiveRunner.Lines.TryDequeue([ref]$line)) {
+        Append-GuiLog $line
+        $drained++
+    }
+
+    if ($script:ActiveRunner.HasExited) {
+        $rc = $script:ActiveRunner.ExitCode
+        while ($script:ActiveRunner.Lines.TryDequeue([ref]$line)) {
             Append-GuiLog $line
         }
+        try {
+            $script:ActiveRunner.Dispose()
+        } catch {}
+        $script:ActiveRunner = $null
+        $timer.Stop()
         Append-GuiLog ("--- Done (exit={0}) ---" -f $rc)
-        Set-UiButtonsEnabled -Enabled $true
-        Refresh-GuiState
+        try {
+            Refresh-GuiState
+        } finally {
+            Set-UiButtonsEnabled -Enabled $true
+        }
     }
 })
 
@@ -388,7 +416,7 @@ function Start-GuiCliProcess {
         [switch]$RequireElevation
     )
 
-    if ($null -ne $script:ActiveProcess) {
+    if ($null -ne $script:ActiveRunner) {
         [System.Windows.Forms.MessageBox]::Show((Get-UiText 'BusyMsg'), 'GPU-UL', 'OK', 'Information') | Out-Null
         return
     }
@@ -410,34 +438,15 @@ function Start-GuiCliProcess {
 
     Append-GuiLog ("> gpu-ul.ps1 $CliArguments")
     Set-UiButtonsEnabled -Enabled $false
-
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'powershell.exe'
-    $psi.Arguments = $fullArgs
-    $psi.WorkingDirectory = $RepoRoot
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-
-    $proc = New-Object System.Diagnostics.Process
-    $proc.StartInfo = $psi
-
-    $outHandler = [System.Diagnostics.DataReceivedEventHandler]{
-        param($sender, $e)
-        if ($null -ne $e.Data) { $script:LogQueue.Enqueue($e.Data) }
+    try {
+        $runner = New-GpuUlAsyncProcessRunner
+        $runner.Start('powershell.exe', $fullArgs, $RepoRoot)
+        $script:ActiveRunner = $runner
+        $timer.Start()
+    } catch {
+        Append-GuiLog ("[ERR] Failed to start process: " + $_.Exception.Message)
+        Set-UiButtonsEnabled -Enabled $true
     }
-    $errHandler = [System.Diagnostics.DataReceivedEventHandler]{
-        param($sender, $e)
-        if ($null -ne $e.Data) { $script:LogQueue.Enqueue('[ERR] ' + $e.Data) }
-    }
-    $proc.add_OutputDataReceived($outHandler)
-    $proc.add_ErrorDataReceived($errHandler)
-    [void]$proc.Start()
-    $proc.BeginOutputReadLine()
-    $proc.BeginErrorReadLine()
-    $script:ActiveProcess = $proc
-    $timer.Start()
 }
 
 function Show-SetupWizardDialog {
@@ -445,8 +454,9 @@ function Show-SetupWizardDialog {
     $curCfg = Get-GpuUlConfig -RepoRoot $RepoRoot -ConfigPath $ConfigPath
 
     $dlg = New-Object System.Windows.Forms.Form
+    $dlg.AutoScaleMode = 'Dpi'
     $dlg.Text = Get-UiText 'WizardTitle'
-    $dlg.Size = New-Object System.Drawing.Size(520, 310)
+    $dlg.ClientSize = New-Object System.Drawing.Size(540, 320)
     $dlg.StartPosition = 'CenterParent'
     $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false
@@ -462,32 +472,44 @@ function Show-SetupWizardDialog {
 
     $boxes = @{}
     for ($i = 0; $i -lt $fields.Count; $i++) {
-        $y = 18 + ($i * 40)
+        $y = 16 + ($i * 38)
         $l = New-Object System.Windows.Forms.Label
         $l.Text = $fields[$i].Label
         $l.Location = New-Object System.Drawing.Point(16, ($y + 4))
-        $l.Size = New-Object System.Drawing.Size(210, 22)
+        $l.Size = New-Object System.Drawing.Size(215, 22)
         $dlg.Controls.Add($l)
 
         $tb = New-Object System.Windows.Forms.TextBox
         $tb.Text = $fields[$i].Val
-        $tb.Location = New-Object System.Drawing.Point(230, $y)
-        $tb.Size = New-Object System.Drawing.Size(260, 24)
+        $tb.Location = New-Object System.Drawing.Point(236, $y)
+        $tb.Size = New-Object System.Drawing.Size(284, 24)
         $dlg.Controls.Add($tb)
         $boxes[$fields[$i].Key] = $tb
     }
 
+    $lblFat = New-Object System.Windows.Forms.Label
+    $lblFat.Location = New-Object System.Drawing.Point(16, 212)
+    $lblFat.Size = New-Object System.Drawing.Size(504, 42)
+    $lblFat.ForeColor = if ($disc.Fat32Candidates.Count -gt 0) { [System.Drawing.Color]::FromArgb(22, 101, 52) } else { [System.Drawing.Color]::FromArgb(180, 83, 9) }
+    if ($disc.Fat32Candidates.Count -gt 0) {
+        $fatStr = ($disc.Fat32Candidates | ForEach-Object { "$($_.DriveLetter) [$($_.Label), $($_.SizeMB) MB]" }) -join ', '
+        $lblFat.Text = (Get-UiText 'WizardFatFound') + $fatStr
+    } else {
+        $lblFat.Text = Get-UiText 'WizardFatNone'
+    }
+    $dlg.Controls.Add($lblFat)
+
     $btnOk = New-Object System.Windows.Forms.Button
     $btnOk.Text = Get-UiText 'WizardSave'
-    $btnOk.Location = New-Object System.Drawing.Point(250, 225)
-    $btnOk.Size = New-Object System.Drawing.Size(145, 32)
+    $btnOk.Location = New-Object System.Drawing.Point(270, 268)
+    $btnOk.Size = New-Object System.Drawing.Size(155, 34)
     $btnOk.DialogResult = 'OK'
     $dlg.Controls.Add($btnOk)
 
     $btnCan = New-Object System.Windows.Forms.Button
     $btnCan.Text = Get-UiText 'WizardCancel'
-    $btnCan.Location = New-Object System.Drawing.Point(405, 225)
-    $btnCan.Size = New-Object System.Drawing.Size(85, 32)
+    $btnCan.Location = New-Object System.Drawing.Point(435, 268)
+    $btnCan.Size = New-Object System.Drawing.Size(85, 34)
     $btnCan.DialogResult = 'Cancel'
     $dlg.Controls.Add($btnCan)
     $dlg.AcceptButton = $btnOk
@@ -529,8 +551,16 @@ $ui.BtnLang.Add_Click({
 $ui.BtnRefresh.Add_Click({ Refresh-GuiState })
 $ui.BtnClear.Add_Click({ $ui.TxtLog.Clear() })
 $ui.BtnWizard.Add_Click({ Show-SetupWizardDialog })
+$ui.BtnPartGuide.Add_Click({ Start-GuiCliProcess -CliArguments 'partition-guide' })
 $ui.BtnUpgrade.Add_Click({ Start-GuiCliProcess -CliArguments 'upgrade' })
 $ui.BtnVerify.Add_Click({ Start-GuiCliProcess -CliArguments 'verify' })
+
+$ui.BtnStop.Add_Click({
+    if ($null -ne $script:ActiveRunner) {
+        $script:ActiveRunner.Cancel()
+        Append-GuiLog (Get-UiText 'StoppedMsg')
+    }
+})
 
 $ui.BtnAutoTask.Add_Click({
     $act = if ($script:LastSnapshot -and $script:LastSnapshot.AutoTaskInstalled) { 'remove' } else { 'install' }
@@ -557,7 +587,7 @@ $ui.BtnApplyAR.Add_Click({
         $cfgFile = if ($ConfigPath) { $ConfigPath } else { Join-Path $RepoRoot 'config.local.json' }
         [void](Set-GpuUlAutoRunConfig -ConfigPath $cfgFile -AutoRunSeconds $sec)
         Append-GuiLog "[config] Set autoRunSeconds = $sec in $cfgFile; rebuilding, signing, and deploying..."
-        Start-GuiCliProcess -CliArguments "oneclick -RebuildOnly"
+        Start-GuiCliProcess -CliArguments 'oneclick -RebuildOnly'
     } catch {
         Append-GuiLog "[config] ERROR: $($_.Exception.Message)"
         [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'GPU-UL Error', 'OK', 'Error') | Out-Null
@@ -586,9 +616,17 @@ $ui.BtnSmart.Add_Click({
     }
 })
 
+$ui.Form.Add_FormClosing({
+    if ($null -ne $script:ActiveRunner) {
+        $script:ActiveRunner.Cancel()
+        $script:ActiveRunner.Dispose()
+        $script:ActiveRunner = $null
+    }
+    $timer.Stop()
+})
+
 Apply-Localization
 if ($SmokeTest) {
-    # Headless verification for CI / automated tests (builds UI, binds snapshot, toggles EN/ZH, disposes)
     $mockSnap = [pscustomobject]@{
         ConfigPresent = $true; WorkRoot = 'E:\work'; TargetDrive = 'Z:'; ExpectedUnlockedSMs = 78
         AutoRunSeconds = 0; ActiveRelease = 'v2.3.0-rc7'; SsdiagName = 'ssdiag-0.9.14.exe'

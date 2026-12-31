@@ -9,7 +9,7 @@ function Assert-SafeTargetDirectory {
     )
 
     if (-not (Test-Path -LiteralPath $TargetPath -PathType Container)) {
-        throw "Target directory does not exist: $TargetPath"
+        throw "Target directory does not exist: $TargetPath (plug in a FAT32 USB stick or run 'partition-guide' to create a 512 MB FAT32 NVUNLOCK volume, then update targetDrive in Setup Wizard)."
     }
 
     # Hard ESP guard: refuse ANY target containing the Windows Boot Manager binary

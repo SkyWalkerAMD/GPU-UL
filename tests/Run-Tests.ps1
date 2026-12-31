@@ -428,12 +428,26 @@ Invoke-TestCase 'Check 10 - OneClick state machine, AutoRun config, and Desktop 
     }
 }
 
-# Check 11: WinForms GUI headless smoke test (EN/ZH localization + snapshot render + clean dispose)
-Invoke-TestCase 'Check 11 - WinForms GUI headless smoke test (EN/ZH + clean dispose)' {
+# Check 11: WinForms GUI headless smoke test + native C# AsyncProcessRunner >10KB pipe streaming (anti-deadlock)
+Invoke-TestCase 'Check 11 - WinForms GUI smoke test & C# AsyncProcessRunner non-deadlocking stream' {
     $psExe = (Get-Process -Id $PID).Path
     $guiOut = (& $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'gpu-ul-gui.ps1') -SmokeTest 2>&1) | Out-String
     Assert-Equal $LASTEXITCODE 0 ("gpu-ul-gui.ps1 -SmokeTest exit code: $guiOut")
     Assert-True ($guiOut -match '\[PASS\] GPU-UL WinForms GUI smoke test passed') 'GUI smoke pass banner'
+
+    # Regression test for PS 5.1 DataReceivedEventHandler Runspace deadlock:
+    # Stream 200 lines (~12 KB > 4 KB Windows pipe buffer) and verify 100% drained with zero hang.
+    $runner = New-GpuUlAsyncProcessRunner
+    try {
+        $payload = '-NoProfile -Command "1..200 | ForEach-Object { Write-Host (''LINE-'' + $_ + ''-'' + (''x'' * 50)) }"'
+        $runner.Start('powershell.exe', $payload, $RepoRoot)
+        $done = $runner.WaitForExitDrain(10000)
+        Assert-True $done 'AsyncProcessRunner drained >10KB stdout without deadlocking'
+        Assert-Equal $runner.ExitCode 0 'child process exit code 0'
+        Assert-Equal $runner.Lines.Count 200 'all 200 stdout lines captured on PS 5.1 & PS 7'
+    } finally {
+        $runner.Dispose()
+    }
 }
 
 # Check 09 (optional): Live CUDA multi-SM verification

@@ -438,3 +438,103 @@ function Set-GpuUlAutoRunConfig {
     [void](Save-GpuUlLocalConfig -Path $ConfigPath -ConfigObject $obj)
     return $AutoRunSeconds
 }
+
+function Initialize-GpuUlAsyncProcessRunner {
+    if ('GpuUl.AsyncProcessRunner' -as [type]) {
+        return
+    }
+
+    $csharp = @'
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+
+namespace GpuUl
+{
+    public sealed class AsyncProcessRunner : IDisposable
+    {
+        private Process _proc;
+        public ConcurrentQueue<string> Lines { get; private set; }
+        public bool HasExited { get { return _proc == null || _proc.HasExited; } }
+        public int ExitCode { get { return (_proc != null && _proc.HasExited) ? _proc.ExitCode : -1; } }
+
+        public AsyncProcessRunner()
+        {
+            Lines = new ConcurrentQueue<string>();
+        }
+
+        public void Start(string fileName, string arguments, string workingDirectory)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = fileName;
+            psi.Arguments = arguments;
+            psi.WorkingDirectory = workingDirectory;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.RedirectStandardInput = true;
+
+            _proc = new Process();
+            _proc.StartInfo = psi;
+            _proc.OutputDataReceived += OnOutput;
+            _proc.ErrorDataReceived += OnError;
+            _proc.Start();
+            try { _proc.StandardInput.Close(); } catch { }
+            _proc.BeginOutputReadLine();
+            _proc.BeginErrorReadLine();
+        }
+
+        private void OnOutput(object sender, DataReceivedEventArgs e)
+        {
+            if (e.Data != null) Lines.Enqueue(e.Data);
+        }
+
+        private void OnError(object sender, DataReceivedEventArgs e)
+        {
+            if (e.Data != null) Lines.Enqueue("[ERR] " + e.Data);
+        }
+
+        public bool WaitForExitDrain(int timeoutMs)
+        {
+            if (_proc == null) return true;
+            if (_proc.WaitForExit(timeoutMs))
+            {
+                _proc.WaitForExit();
+                return true;
+            }
+            return false;
+        }
+
+        public void Cancel()
+        {
+            try
+            {
+                if (_proc != null && !_proc.HasExited)
+                {
+                    _proc.Kill();
+                }
+            }
+            catch { }
+        }
+
+        public void Dispose()
+        {
+            if (_proc != null)
+            {
+                try { _proc.Dispose(); } catch { }
+                _proc = null;
+            }
+        }
+    }
+}
+'@
+
+    Add-Type -TypeDefinition $csharp -Language CSharp
+}
+
+function New-GpuUlAsyncProcessRunner {
+    Initialize-GpuUlAsyncProcessRunner
+    return (New-Object GpuUl.AsyncProcessRunner)
+}
+
