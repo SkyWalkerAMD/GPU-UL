@@ -45,7 +45,7 @@ $stageRoot = Join-Path $stageBase "GPU-UL-$Version"
 New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
 
 $allowDirs = @('.github', 'docs', 'lib', 'tests')
-$allowRootFiles = @('.gitattributes', '.gitignore', 'CHANGELOG.md', 'LICENSE', 'README.md', 'config.example.json', 'gpu-ul.ps1', 'release.ps1')
+$allowRootFiles = @('.gitattributes', '.gitignore', 'CHANGELOG.md', 'LICENSE', 'README.md', 'README.zh-CN.md', 'config.example.json', 'gpu-ul.ps1', 'release.ps1')
 
 try {
     foreach ($rf in $allowRootFiles) {

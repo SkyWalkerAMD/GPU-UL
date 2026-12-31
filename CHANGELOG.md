@@ -2,6 +2,15 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.1.1] - 2026-12-31
+
+### Added
+- **Bilingual Documentation**: Added complete Simplified Chinese README ([`README.zh-CN.md`](README.zh-CN.md)) paired with [`README.md`](README.md), with top language switchers and CI / License badges.
+
+### Changed
+- **CI Runner Modernization**: Upgraded `.github/workflows/ci.yml` from `actions/checkout@v4` (Node.js 20) to `actions/checkout@v7` (native Node.js 24) to eliminate GitHub Actions Node 20 deprecation warnings.
+- **Release Packager & User-Agent**: Included `README.zh-CN.md` in `release.ps1` root file allowlist and updated the GitHub API `User-Agent` header in `lib/ReleaseSync.ps1` to `GPU-UL/0.1.1`.
+
 ## [0.1.0] - 2026-12-31
 
 ### Added

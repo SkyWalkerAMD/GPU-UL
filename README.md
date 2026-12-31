@@ -1,5 +1,10 @@
 # GPU-UL
 
+[![CI](https://github.com/SkyWalkerAMD/GPU-UL/actions/workflows/ci.yml/badge.svg)](https://github.com/SkyWalkerAMD/GPU-UL/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**English** | [简体中文](README.zh-CN.md)
+
 **Automated Windows orchestration toolkit for [`physicsdolphin/nv-uefi-unlocker`](https://github.com/physicsdolphin/nv-uefi-unlocker)** — covering upstream release sync with dual-layer SHA-256 verification, Secure Boot Route A self-signing and independent cryptographic verification, safe FAT32 / internal `NVUNLOCK` partition deployment, UEFI `loader.log` 5-gate auditing, Ada OVR SM/TPC unlocking, zero-Python CUDA multi-SM compute verification, and optional post-boot automation.
 
 > **Upstream Credit & Scope**: All GPU pre-driver unlock logic, payloads, and `ssdiag` diagnostics come from [`physicsdolphin/nv-uefi-unlocker`](https://github.com/physicsdolphin/nv-uefi-unlocker) (GPL-2.0). This repository contains **zero proprietary NVIDIA firmware, zero upstream binaries, zero certificates/private keys, and zero personal hardware logs** — everything is fetched directly from official GitHub Releases at runtime and verified against `SHA256SUMS`.
