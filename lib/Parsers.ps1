@@ -39,6 +39,10 @@ function Parse-SsdiagOutput {
         RecoverableSms       = 0
         MaxOvrSms            = 0
         MaxOvrCuda           = 0
+        CoresPerSm           = 128
+        TuringOffTpcs        = 0
+        MaxUnlockSms         = 0
+        MaxUnlockCuda        = 0
         RecommendedGpcArgs   = @()
     }
 
@@ -126,11 +130,17 @@ function Parse-SsdiagOutput {
         }
     }
 
+    $isTuring = ($result.DieName -match '^TU1[01]')
+    $result.CoresPerSm = if ($isTuring) { 64 } else { 128 }
     $result.RecoverableTpcs = $result.ReconfCuts.Count
     $result.RecoverableSms = $result.RecoverableTpcs * 2
+    $result.TuringOffTpcs = if ($isTuring) { $result.OffCuts.Count } else { 0 }
     if ($result.ActiveSms -gt 0) {
         $result.MaxOvrSms = $result.ActiveSms + $result.RecoverableSms
-        $result.MaxOvrCuda = $result.MaxOvrSms * 128
+        $result.MaxOvrCuda = $result.MaxOvrSms * $result.CoresPerSm
+        $unlockDeltaSms = if ($isTuring) { $result.TuringOffTpcs * 2 } else { $result.RecoverableSms }
+        $result.MaxUnlockSms = $result.ActiveSms + $unlockDeltaSms
+        $result.MaxUnlockCuda = $result.MaxUnlockSms * $result.CoresPerSm
     }
 
     # Group plain [REC] cuts by GPC index to compute per-GPC bitmasks
@@ -239,11 +249,24 @@ function Parse-BcdeditFirmware {
 
     $entries = @()
     $blocks = $Text -split "(?:\r?\n){2,}"
+    $skipKeys = @('displayorder', 'bootsequence', 'default', 'resumeobject', 'inherit', 'toolsdisplayorder')
+
     foreach ($block in $blocks) {
-        if ($block -notmatch 'identifier\s+(\{[^}]+\})') {
+        $id = ''
+        $lines = $block -split "\r?\n"
+        foreach ($ln in $lines) {
+            if ($ln -match '^\s*([^\s:]+)\s+(\{[0-9a-fA-F-]{36}\}|\{fwbootmgr\}|\{bootmgr\}|\{current\}|\{default\})\s*$') {
+                $keyName = $matches[1].Trim().ToLowerInvariant()
+                if ($skipKeys -notcontains $keyName) {
+                    $id = $matches[2].Trim()
+                    break
+                }
+            }
+        }
+        if (-not $id) {
             continue
         }
-        $id = $matches[1].Trim()
+
         $desc = ''
         $device = ''
         $path = ''

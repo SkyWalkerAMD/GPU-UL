@@ -133,6 +133,17 @@ function Deploy-StagedToTarget {
         Write-Host "[deploy] Backed up previous BOOTX64.EFI -> $(Join-Path $BackupDir $bakName)"
     }
 
+    # Preserve user custom Turing/GPC tx.ini arms (e.g., tpc_unlock = all-off) across rebuild/deploy
+    $preservedIniLines = @()
+    $dstIniPath = Join-Path $TargetPath 'tx.ini'
+    if (Test-Path -LiteralPath $dstIniPath -PathType Leaf) {
+        foreach ($line in (Get-Content -LiteralPath $dstIniPath -Encoding UTF8)) {
+            if ($line -match '^\s*(tpc_unlock|tpc_lock|gpc_unlock)\s*=') {
+                $preservedIniLines += $line.Trim()
+            }
+        }
+    }
+
     # Clean retired pre-rc6 marker and keep config files in sync with SourceRoot
     $retiredMarker = Join-Path $TargetPath 'tx-ada-feat-only.txt'
     if (Test-Path -LiteralPath $retiredMarker) {
@@ -143,6 +154,9 @@ function Deploy-StagedToTarget {
         $srcCfg = Join-Path $SourceRoot $cfgFile
         $dstCfg = Join-Path $TargetPath $cfgFile
         if (-not (Test-Path -LiteralPath $srcCfg) -and (Test-Path -LiteralPath $dstCfg)) {
+            if ($cfgFile -eq 'tx.ini' -and $preservedIniLines.Count -gt 0) {
+                continue
+            }
             Remove-Item -LiteralPath $dstCfg -Force
             Write-Host "[deploy] Removed stale config $dstCfg"
         }
@@ -167,6 +181,24 @@ function Deploy-StagedToTarget {
             RelativePath = $rel
             Bytes        = (Get-Item -LiteralPath $dst).Length
             Sha256       = $hDst
+        }
+    }
+
+    # Re-apply preserved Turing/GPC tx.ini lines if SourceRoot overwrote tx.ini without them
+    if ($preservedIniLines.Count -gt 0 -and (Test-Path -LiteralPath $dstIniPath -PathType Leaf)) {
+        $curIni = Get-Content -LiteralPath $dstIniPath -Raw -Encoding UTF8
+        $merged = $curIni.Replace("`r`n", "`n").TrimEnd()
+        $addedAny = $false
+        foreach ($pl in $preservedIniLines) {
+            $keyTok = ($pl -split '=')[0].Trim()
+            if ($merged -notmatch ("(?m)^\s*" + [regex]::Escape($keyTok) + "\s*=")) {
+                $merged = if ($merged) { "$merged`n$pl" } else { $pl }
+                $addedAny = $true
+            }
+        }
+        if ($addedAny) {
+            Write-Utf8NoBom -Path $dstIniPath -Content ($merged + "`n")
+            Write-Host ("[deploy] Preserved custom tx.ini arm(s): " + ($preservedIniLines -join '; '))
         }
     }
 

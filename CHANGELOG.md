@@ -2,6 +2,17 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.5] - 2026-12-31
+
+### Fixed
+- **Multilingual `bcdedit /enum firmware` Parsing (`lib/Parsers.ps1`)**: Generalized firmware entry parsing to support non-English localized Windows `bcdedit` identifier labels (e.g., Chinese `标识符`, Japanese, European locales) instead of matching English `identifier` only.
+- **Automatic UEFI `BootNext` NVRAM Entry Creation (`lib/Automation.ps1`)**: When no existing firmware boot entry points to `<TargetDrive>\EFI\BOOT\BOOTX64.EFI` (common on newly created `NVUNLOCK` partitions), `reboot-to-unlock -Apply` and GUI **One-Click Reboot Unlock** automatically create a clean `GPU-UL NVUNLOCK` (`101fffff`) entry and arm one-shot `bootsequence` without altering permanent `displayorder` (`BootOrder`).
+- **Elevated UAC Output Capture in GUI (`gpu-ul-gui.ps1`)**: Captures stdout/stderr from UAC-elevated commands back into the GUI dark log console so errors and progress never vanish when an elevated window closes.
+- **Turing (`TU10x`/`TU11x`) Support & Deploy Summary Fix**: Preserves custom `tpc_unlock`/`tpc_lock`/`gpc_unlock` lines in `<TargetDrive>\tx.ini` across AutoRun rebuilds (`lib/Media.ps1`), displays accurate 64-CUDA/SM `[OFF]` unlock potential for Turing GPUs in `scan`, and fixes nested array display in `gpu-ul.ps1 deploy` summary logs.
+
+### Added
+- **Check 14 (`tests/Run-Tests.ps1`)**: Verifies localized Chinese `bcdedit` parsing + template selection, Turing TU104 46->48 SM (3072 CUDA) potential calculation, and `tx.ini` `tpc_unlock` preservation across rebuild/deploy.
+
 ## [0.2.4] - 2026-12-31
 
 ### Fixed

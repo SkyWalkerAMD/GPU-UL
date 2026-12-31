@@ -63,7 +63,7 @@ function Build-GpuUlGuiForm {
     $form.Controls.Add($header)
 
     $lblBrand = New-Object System.Windows.Forms.Label
-    $lblBrand.Text = 'GPU-UL v0.2.4'
+    $lblBrand.Text = 'GPU-UL v0.2.5'
     $lblBrand.ForeColor = [System.Drawing.Color]::White
     $lblBrand.Font = New-Object System.Drawing.Font('Segoe UI', 13.5, [System.Drawing.FontStyle]::Bold)
     $lblBrand.Location = New-Object System.Drawing.Point(18, 17)
@@ -426,11 +426,26 @@ function Start-GuiCliProcess {
 
     if ($RequireElevation -and -not (Test-IsAdministrator)) {
         Append-GuiLog ("[UAC] Launching elevated command: gpu-ul.ps1 $CliArguments")
+        $uacId = [guid]::NewGuid().ToString('N')
+        $uacLog = Join-Path ([IO.Path]::GetTempPath()) "gpu-ul-uac-$uacId.log"
+        $uacWrapper = Join-Path ([IO.Path]::GetTempPath()) "gpu-ul-uac-$uacId.ps1"
+        $wrapCode = @"
+`$ErrorActionPreference = 'Continue'
+& powershell.exe $fullArgs *>&1 | Tee-Object -FilePath '$uacLog'
+exit `$LASTEXITCODE
+"@
+        Write-Utf8NoBom -Path $uacWrapper -Content ($wrapCode.Replace("`r`n", "`n") + "`n")
         try {
-            $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $fullArgs -Verb RunAs -PassThru -Wait
+            $p = Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$uacWrapper`"" -Verb RunAs -PassThru -Wait
+            if (Test-Path -LiteralPath $uacLog -PathType Leaf) {
+                $captured = Get-Content -LiteralPath $uacLog -Encoding Default -ErrorAction SilentlyContinue
+                foreach ($cl in @($captured)) { Append-GuiLog ([string]$cl) }
+            }
             Append-GuiLog ("[UAC] Elevated command exited with code $($p.ExitCode)")
         } catch {
             Append-GuiLog ("[UAC] Cancelled or failed: $($_.Exception.Message)")
+        } finally {
+            Remove-Item -LiteralPath $uacLog, $uacWrapper -Force -ErrorAction SilentlyContinue
         }
         Refresh-GuiState
         return

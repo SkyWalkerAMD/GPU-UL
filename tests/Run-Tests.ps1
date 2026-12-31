@@ -285,13 +285,17 @@ Invoke-TestCase 'Check 05 - Media ESP hard-refusal, private-key guard, and safe 
         Assert-True $keyRefused 'staging directory with .pfx MUST be refused'
         Remove-Item -LiteralPath (Join-Path $srcDir 'secret.pfx') -Force
 
-        # 5c. Clean deploy: backs up old EFI, deletes retired tx-ada-feat-only.txt, preserves PK backup
+        # 5c. Clean deploy (multi-file): backs up old EFI, deletes retired tx-ada-feat-only.txt, preserves PK backup
+        [IO.File]::WriteAllBytes((Join-Path $srcDir 'NVUU-SB.cer'), [byte[]]@(0x30, 0x82, 0x01, 0x02))
         [IO.File]::WriteAllBytes((Join-Path $dstDir 'EFI\BOOT\BOOTX64.EFI'), [byte[]]@(7, 7, 7, 7))
         [IO.File]::WriteAllBytes((Join-Path $dstDir 'tx-ada-feat-only.txt'), [byte[]]@())
         [IO.File]::WriteAllBytes((Join-Path $dstDir 'PK'), [byte[]]@(5, 5, 5))
         $copied = Deploy-StagedToTarget -SourceRoot $srcDir -TargetPath $dstDir -BackupDir $bakDir -SkipFat32VolumeCheck
-        Assert-True ($copied -is [array]) 'Deploy-StagedToTarget returns array even for 1 file'
-        Assert-Equal $copied.Count 1 '1 file copied'
+        Assert-True ($copied -is [array]) 'Deploy-StagedToTarget returns array'
+        Assert-Equal $copied.Count 2 '2 files copied'
+        $flat = @($copied | ForEach-Object { $_ })
+        Assert-Equal $flat.Count 2 'flattened count is 2'
+        Assert-True ($flat[0].RelativePath -is [string] -and $flat[0].Sha256.Length -eq 64) 'item properties intact (no nested System.Object[])'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $dstDir 'tx-ada-feat-only.txt'))) 'retired marker deleted'
         Assert-True (Test-Path -LiteralPath (Join-Path $dstDir 'PK')) 'factory PK backup preserved'
         $baks = @(Get-ChildItem -LiteralPath $bakDir -Filter 'BOOTX64.EFI.target-bak-*.efi')
@@ -566,6 +570,72 @@ Invoke-TestCase 'Check 13 - Proxy resolution/redaction & atomic HttpDownloader l
         $psJob.Dispose()
         $rs.Close()
         $rs.Dispose()
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Check 14: Localized Chinese bcdedit parsing, Turing TU104 [OFF] potential, and tx.ini tpc_unlock preservation
+Invoke-TestCase 'Check 14 - Localized bcdedit parser, Turing 64-core/SM potential, and tx.ini preservation' {
+    # 14a. Localized bcdedit output (e.g., zh-CN non-English identifier label)
+    $locKey = [char]0x6807 + [char]0x8BC6 + [char]0x7B26
+    $cnBcd = @"
+Firmware Boot Manager
+---------------------
+$locKey                  {fwbootmgr}
+displayorder            {bootmgr}
+                        {bf5a6b01-020e-11f2-b6ac-806e6f6e6963}
+                        {12345678-1111-2222-3333-444444444444}
+timeout                 1
+
+Firmware Application (101fffff)
+-------------------------------
+$locKey                  {bf5a6b01-020e-11f2-b6ac-806e6f6e6963}
+device                  partition=\Device\HarddiskVolume7
+path                    \EFI\MICROSOFT\BOOT\BOOTMGFW.EFI
+description             Windows Boot Manager
+
+Firmware Application (101fffff)
+-------------------------------
+$locKey                  {12345678-1111-2222-3333-444444444444}
+device                  partition=Z:
+path                    \EFI\BOOT\BOOTX64.EFI
+description             GPU-UL NVUNLOCK
+"@
+    $cnEntries = Parse-BcdeditFirmware -Text $cnBcd
+    Assert-Equal $cnEntries.Count 3 'parsed all 3 localized bcdedit entries'
+    $cnSel = Select-BootNextFirmwareEntry -Entries $cnEntries -TargetDrive 'Z:' -MatchHint 'NVUNLOCK'
+    Assert-Equal $cnSel.Status 'Matched' 'matched Z: under zh-CN bcdedit'
+    Assert-Equal $cnSel.Selected.Identifier '{12345678-1111-2222-3333-444444444444}' 'selected GPU-UL NVUNLOCK GUID'
+    $tpl = Select-FirmwareCopyTemplate -Entries $cnEntries
+    Assert-Equal $tpl.Identifier '{bf5a6b01-020e-11f2-b6ac-806e6f6e6963}' 'picked clean 101fffff copy template'
+
+    # 14b. Turing TU104 1-[OFF] scan potential (64 CUDA/SM: 46 -> 48 SM / 3072 CUDA)
+    $tu104 = @"
+  TPC die: TU104 (PMC_BOOT_0=0x164000a1)
+  GPC0  [OFF] [ ON] [ ON] [ ON]   3 TPC / 6 SM
+  GPC1  [ ON] [ ON] [ ON] [ ON]   4 TPC / 8 SM
+  total: 23/24 TPC active = 46/48 SM
+"@
+    $pt = Parse-SsdiagOutput -Text $tu104
+    Assert-Equal $pt.CoresPerSm 64 'Turing uses 64 CUDA cores per SM'
+    Assert-Equal $pt.TuringOffTpcs 1 'Turing 1 healthy [OFF]'
+    Assert-Equal $pt.MaxUnlockSms 48 'TU104 unlocks to 48 SM'
+    Assert-Equal $pt.MaxUnlockCuda 3072 'TU104 unlocks to 3072 CUDA'
+
+    # 14c. Deploy-StagedToTarget preserves existing tpc_unlock = all-off when updating tx.ini with AutoRun
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("gpu-ul-txini-test-" + [guid]::NewGuid().ToString('N'))
+    $src = Join-Path $tmp 'src'
+    $dst = Join-Path $tmp 'dst'
+    $bak = Join-Path $tmp 'bak'
+    New-Item -ItemType Directory -Force -Path $src, $dst, $bak | Out-Null
+    try {
+        Write-Utf8NoBom -Path (Join-Path $dst 'tx.ini') -Content "tpc_unlock = all-off`n"
+        Write-Utf8NoBom -Path (Join-Path $src 'tx.ini') -Content "i_know_what_i_am_doing = 3`n"
+        [void](Deploy-StagedToTarget -SourceRoot $src -TargetPath $dst -BackupDir $bak -SkipFat32VolumeCheck)
+        $merged = Get-Content -LiteralPath (Join-Path $dst 'tx.ini') -Raw -Encoding UTF8
+        Assert-True ($merged -match 'i_know_what_i_am_doing = 3') 'new AutoRun written to tx.ini'
+        Assert-True ($merged -match 'tpc_unlock = all-off') 'existing tpc_unlock preserved in tx.ini'
+    } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

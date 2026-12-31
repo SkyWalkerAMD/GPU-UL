@@ -122,7 +122,7 @@ function Invoke-DeployStep {
     }
     $letter = Normalize-DriveLetter -Drive $effDrive
     $dstRoot = "$letter`:\"
-    $copied = @(Deploy-StagedToTarget -SourceRoot $usbDir -TargetPath $dstRoot -BackupDir $bakDir)
+    $copied = @(Deploy-StagedToTarget -SourceRoot $usbDir -TargetPath $dstRoot -BackupDir $bakDir | ForEach-Object { $_ })
     Write-Host "[deploy] Verified $($copied.Count) files on $dstRoot :"
     foreach ($c in $copied) {
         Write-Host ("         OK  {0,-28} {1,10} B  {2}" -f $c.RelativePath, $c.Bytes, $c.Sha256.Substring(0, 16))
@@ -241,7 +241,11 @@ switch ($Command) {
             Write-Host ("  Gates         : FEAT_PLM={0} XVE_PLM={1} RECONFIG_PLM={2} QUADRO={3} CANARY={4}" -f $parsed.FeatPlmOpen, $parsed.XvePlmOpen, $parsed.ReconfigPlmOpen, $parsed.QuadroActive, $parsed.CanaryIntact)
             Write-Host ("  Current TPC/SM: {0}/{1} TPC = {2}/{3} SM (GR sum={4})" -f $parsed.ActiveTpcs, $parsed.FullDieTpcs, $parsed.ActiveSms, $parsed.FullDieSms, $parsed.GrUnitTpcSum)
             Write-Host ("  Cuts          : [REC]={0} ({1}) | [OFF]={2} ({3}) | [DEF]={4}" -f $parsed.ReconfCuts.Count, (($parsed.ReconfCuts | ForEach-Object { $_.Name }) -join ','), $parsed.OffCuts.Count, (($parsed.OffCuts | ForEach-Object { $_.Name }) -join ','), $parsed.DefCuts.Count)
-            Write-Host ("  OVR Potential : up to {0} SM ({1} CUDA cores, +{2} SM)" -f $parsed.MaxOvrSms, $parsed.MaxOvrCuda, $parsed.RecoverableSms)
+            if ($parsed.DieName -match '^TU1[01]') {
+                Write-Host ("  Turing Unlock : up to {0} SM ({1} CUDA cores, +{2} SM via tx.ini tpc_unlock = all-off)" -f $parsed.MaxUnlockSms, $parsed.MaxUnlockCuda, ($parsed.TuringOffTpcs * 2))
+            } else {
+                Write-Host ("  OVR Potential : up to {0} SM ({1} CUDA cores, +{2} SM)" -f $parsed.MaxOvrSms, $parsed.MaxOvrCuda, $parsed.RecoverableSms)
+            }
             Write-Host ("  Verdict       : {0}" -f $parsed.Verdict)
         }
     }
@@ -505,15 +509,17 @@ switch ($Command) {
             }
 
             $matched = Invoke-RebootToUnlock -TargetDrive $effDrive -MatchHint $effBootHint -BootGuid $BootGuid
+            $targetGuid = if ($matched.AutoCreate) { '' } else { $matched.Identifier }
             if ($ConfirmPrompt) {
                 Write-Host ""
-                $ans = Read-Host "Arm one-shot BootNext ($($matched.Identifier)) and reboot in $RebootDelaySeconds s? [Y/N]"
+                $label = if ($targetGuid) { $targetGuid } else { "auto-create GPU-UL NVUNLOCK -> $effDrive\EFI\BOOT\BOOTX64.EFI" }
+                $ans = Read-Host "Arm one-shot BootNext ($label) and reboot in $RebootDelaySeconds s? [Y/N]"
                 if ($ans -notmatch '^[Yy]') {
                     Write-Host "[oneclick] Cancelled by user. Zero NVRAM changes made."
                     break
                 }
             }
-            [void](Invoke-RebootToUnlock -TargetDrive $effDrive -MatchHint $effBootHint -BootGuid $matched.Identifier -Apply -RebootNow -RebootDelaySeconds $RebootDelaySeconds)
+            [void](Invoke-RebootToUnlock -TargetDrive $effDrive -MatchHint $effBootHint -BootGuid $targetGuid -Apply -RebootNow -RebootDelaySeconds $RebootDelaySeconds)
             break
         }
 

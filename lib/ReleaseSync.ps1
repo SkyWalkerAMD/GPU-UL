@@ -81,7 +81,7 @@ namespace GpuUl
 
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
-            req.UserAgent = string.IsNullOrEmpty(userAgent) ? "GPU-UL/0.2.4 (PowerShell)" : userAgent;
+            req.UserAgent = string.IsNullOrEmpty(userAgent) ? "GPU-UL/0.2.5 (PowerShell)" : userAgent;
             req.AllowAutoRedirect = true;
             req.MaximumAutomaticRedirections = 10;
             req.Timeout = connectTimeoutMs;
@@ -177,7 +177,7 @@ function Get-UpstreamReleaseMetadata {
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{
-        'User-Agent' = 'GPU-UL/0.2.4 (PowerShell)'
+        'User-Agent' = 'GPU-UL/0.2.5 (PowerShell)'
         'Accept'     = 'application/vnd.github+json'
     }
 
@@ -240,7 +240,7 @@ function Invoke-CurlDownload {
             try {
                 if (-not $isSocks) {
                     Initialize-GpuUlHttpDownloader
-                    $bytes = [GpuUl.HttpDownloader]::DownloadFile($Url, $partPath, $effProxy, 'GPU-UL/0.2.4 (PowerShell)', 20000, 25000, $label)
+                    $bytes = [GpuUl.HttpDownloader]::DownloadFile($Url, $partPath, $effProxy, 'GPU-UL/0.2.5 (PowerShell)', 20000, 25000, $label)
                     if ($bytes -le 0 -and (-not (Test-Path -LiteralPath $partPath -PathType Leaf))) {
                         throw "Empty download result for $label"
                     }

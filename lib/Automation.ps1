@@ -74,6 +74,74 @@ function Unregister-GpuUlAutoTask {
     }
 }
 
+function Select-FirmwareCopyTemplate {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]]$Entries
+    )
+    # Prefer an existing clean 101fffff firmware application entry with a GUID (avoids Windows BCD resumeobject/default baggage)
+    foreach ($e in $Entries) {
+        if ($e.Identifier -match '^\{[0-9a-fA-F-]{36}\}$' -and $e.Device -and $e.Path) {
+            return $e
+        }
+    }
+    foreach ($e in $Entries) {
+        if ($e.Identifier -eq '{bootmgr}') {
+            return $e
+        }
+    }
+    return $null
+}
+
+function New-GpuUlFirmwareEntry {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]]$ExistingEntries,
+        [Parameter(Mandatory = $true)]
+        [string]$TargetDrive,
+        [string]$Description = 'GPU-UL NVUNLOCK'
+    )
+
+    $letter = Normalize-DriveLetter -Drive $TargetDrive
+    $efiPath = "$letter`:\EFI\BOOT\BOOTX64.EFI"
+    if (-not (Test-Path -LiteralPath $efiPath -PathType Leaf)) {
+        throw "Cannot register UEFI firmware entry: $efiPath does not exist. Run 'gpu-ul.ps1 upgrade' first."
+    }
+
+    $tpl = Select-FirmwareCopyTemplate -Entries $ExistingEntries
+    if (-not $tpl) {
+        throw "No suitable UEFI firmware application template found in bcdedit /enum firmware."
+    }
+
+    Write-Host "[bootnext] No existing firmware entry points to $efiPath; creating '$Description' from template $($tpl.Identifier) (permanent displayorder untouched) ..."
+    $copyOut = (& bcdedit.exe /copy $tpl.Identifier /d $Description 2>&1) | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        throw "bcdedit /copy $($tpl.Identifier) failed (exit $LASTEXITCODE): $copyOut"
+    }
+    if ($copyOut -notmatch '(\{[0-9a-fA-F-]{36}\})') {
+        throw "Could not parse new firmware GUID from bcdedit /copy output: $copyOut"
+    }
+    $newGuid = $matches[1]
+
+    & bcdedit.exe /set $newGuid device ("partition=$letter`:") | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "bcdedit /set $newGuid device partition=$letter`: failed (exit $LASTEXITCODE)"
+    }
+    & bcdedit.exe /set $newGuid path '\EFI\BOOT\BOOTX64.EFI' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "bcdedit /set $newGuid path \EFI\BOOT\BOOTX64.EFI failed (exit $LASTEXITCODE)"
+    }
+
+    Write-Host "[bootnext] Created UEFI entry $newGuid -> partition=$letter`: \EFI\BOOT\BOOTX64.EFI"
+    return [pscustomobject]@{
+        Identifier  = $newGuid
+        Description = $Description
+        Device      = ("partition=$letter`:")
+        Path        = '\EFI\BOOT\BOOTX64.EFI'
+        Raw         = ''
+    }
+}
+
 function Invoke-RebootToUnlock {
     param(
         [string]$TargetDrive = '',
@@ -104,7 +172,22 @@ function Invoke-RebootToUnlock {
         }
     } else {
         $matchRes = Select-BootNextFirmwareEntry -Entries $entries -TargetDrive $TargetDrive -MatchHint $MatchHint
-        if ($matchRes.Status -ne 'Matched') {
+        if ($matchRes.Status -eq 'Matched') {
+            $selected = $matchRes.Selected
+        } elseif ($matchRes.Status -eq 'NotFound' -and $TargetDrive -and $Apply) {
+            $selected = New-GpuUlFirmwareEntry -ExistingEntries $entries -TargetDrive $TargetDrive
+        } elseif ($matchRes.Status -eq 'NotFound' -and $TargetDrive) {
+            $letter = Normalize-DriveLetter -Drive $TargetDrive
+            Write-Host "[bootnext] No existing firmware entry matched partition=$letter`: yet."
+            Write-Host "[bootnext] DRY RUN: Re-run with -Apply to auto-create a safe 'GPU-UL NVUNLOCK' entry for $letter`:\EFI\BOOT\BOOTX64.EFI and arm one-shot BootNext (permanent BootOrder untouched)."
+            return [pscustomobject]@{
+                Identifier  = '(auto-create on -Apply)'
+                Description = 'GPU-UL NVUNLOCK'
+                Device      = ("partition=$letter`:")
+                Path        = '\EFI\BOOT\BOOTX64.EFI'
+                AutoCreate  = $true
+            }
+        } else {
             Write-Warning $matchRes.Message
             if ($matchRes.Candidates -and $matchRes.Candidates.Count -gt 0) {
                 Write-Host "Available non-Windows firmware entries:"
@@ -114,7 +197,6 @@ function Invoke-RebootToUnlock {
             }
             throw "Could not uniquely identify the unlock firmware entry. Re-run with -BootGuid '{...}'."
         }
-        $selected = $matchRes.Selected
     }
 
     Write-Host "[bootnext] Matched firmware entry:"
