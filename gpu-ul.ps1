@@ -374,7 +374,13 @@ switch ($Command) {
         }
 
         Write-Host "[2/4] Running Ada OVR sandwich: $($ss.Name) $($raceArgs -join ' ')"
-        $raceText = (& $ss.Path @raceArgs 2>&1) | Out-String
+        $raceMarker = Get-OvrRaceMarkerPath -LogDir $logDir
+        Write-Utf8NoBom -Path $raceMarker -Content ("pid={0} boot={1} started={2}`n" -f $PID, $bootId, (Get-Date).ToString('o'))
+        try {
+            $raceText = (& $ss.Path @raceArgs 2>&1) | Out-String
+        } finally {
+            Remove-Item -LiteralPath $raceMarker -Force -ErrorAction SilentlyContinue
+        }
         Write-Utf8NoBom -Path $raceLog -Content $raceText
         Write-Host $raceText
 

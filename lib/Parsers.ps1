@@ -47,7 +47,10 @@ function Parse-SsdiagOutput {
         MaxUnlockSms         = 0
         MaxUnlockCuda        = 0
         RecommendedGpcArgs   = @()
+        GpcMatrix            = @()
     }
+
+    $gpcRows = @{}
 
     $featAmpAdaOpen = $false
     $featTuringOpen = $false
@@ -124,6 +127,14 @@ function Parse-SsdiagOutput {
             $gpcIdx = [int]$matches[1]
             $cellBlock = $matches[2]
             $cellMatches = [regex]::Matches($cellBlock, '\[([ A-Z?]{2,3})\]')
+            $rowTags = @()
+            for ($tpcIdx = 0; $tpcIdx -lt $cellMatches.Count; $tpcIdx++) {
+                $rowTags += $cellMatches[$tpcIdx].Groups[1].Value.Trim()
+            }
+            $gpcRows[$gpcIdx] = [pscustomobject]@{
+                Gpc  = $gpcIdx
+                Tags = $rowTags
+            }
             for ($tpcIdx = 0; $tpcIdx -lt $cellMatches.Count; $tpcIdx++) {
                 $tag = $cellMatches[$tpcIdx].Groups[1].Value.Trim()
                 $loc = [pscustomobject]@{
@@ -143,6 +154,8 @@ function Parse-SsdiagOutput {
             }
         }
     }
+
+    $result.GpcMatrix = @($gpcRows.Keys | Sort-Object | ForEach-Object { $gpcRows[$_] })
 
     $isTuring = (Test-NvidiaTuringGpu -DeviceId $result.DeviceIdSuffix -DieName $result.DieName -GpuName $result.GpuName -GpuFamily $result.GpuFamily) -or ($verdictFamily -eq 'turing')
     $result.IsTuring = $isTuring

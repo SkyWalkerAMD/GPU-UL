@@ -18,6 +18,7 @@ $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 . (Join-Path $RepoRoot 'lib\CudaVerify.ps1')
 . (Join-Path $RepoRoot 'lib\Automation.ps1')
 . (Join-Path $RepoRoot 'lib\OneClick.ps1')
+. (Join-Path $RepoRoot 'lib\GuiSupport.ps1')
 
 $passed = 0
 $failed = 0
@@ -706,6 +707,133 @@ VERDICT [turing]: UNLOCKED (override values live)
     $pTu = Resolve-OneClickPlan -Snapshot $sTuUnlocked
     Assert-Equal $pTu.Stage 'AlreadyUnlocked' 'Turing UEFI unlocked skips Ada UnlockNow -> AlreadyUnlocked'
     Assert-True ($pTu.TitleEn -match '48 SMs / 3072 CUDA') 'Turing AlreadyUnlocked title shows 48 SMs / 3072 CUDA'
+}
+
+# Check 16: Visual console helpers - GPC matrix, nvidia-smi telemetry, topology discovery, log levels, steps, theme, tail, poller
+Invoke-TestCase 'Check 16 - GUI helpers: GPC matrix, telemetry, topology, log levels, steps, theme, log tail, SmiPoller' {
+    # 16a. GPC x TPC matrix parsing (last occurrence wins, uneven GPC widths preserved)
+    $scan = @"
+  TPC die: AD103 (PMC_BOOT_0=0x193000a1)
+  GPC0  [OFF] [ ON] [ ON] [ ON] [ ON] [ ON]   5 TPC / 10 SM
+  GPC1  [REC] [ ON] [ ON] [ ON] [ ON] [ ON]   5 TPC / 10 SM
+  GPC2  [ ON] [ ON] [ ON] [ ON] [ ON] [ ON]   6 TPC / 12 SM
+  GPC3  [ ON] [ ON] [ ON] [ ON]               4 TPC / 8 SM
+  GPC4  [ ON] [ ON] [ ON] [ ON] [ ON] [DEF]   5 TPC / 10 SM
+  GPC5  [ ON] [ ON] [ ON] [ ON] [ ON] [ ON]   6 TPC / 12 SM
+  GPC6  [ ON] [ ON] [ ON] [ ON] [ ON] [ ON]   6 TPC / 12 SM
+  total: 37/40 TPC active = 74/80 SM
+"@
+    $pm = Parse-SsdiagOutput -Text $scan
+    Assert-Equal @($pm.GpcMatrix).Count 7 '7 GPC rows parsed'
+    Assert-Equal @($pm.GpcMatrix[3].Tags).Count 4 'GPC3 has 4 TPC cells'
+    Assert-Equal $pm.GpcMatrix[1].Tags[0] 'REC' 'GPC1.TPC0 = REC'
+    Assert-Equal $pm.GpcMatrix[0].Tags[0] 'OFF' 'GPC0.TPC0 = OFF'
+    Assert-Equal $pm.GpcMatrix[4].Tags[5] 'DEF' 'GPC4.TPC5 = DEF'
+    Assert-Equal $pm.GpcMatrix[2].Tags[0] 'ON' 'ON tag trimmed'
+
+    # 16b. nvidia-smi telemetry (multi-GPU preference, N/A handling)
+    $smi = "0x1E8210DE, NVIDIA GeForce RTX 2080, 40, 35.10, 225.00, 300, 405, 512, 8192, 2, [N/A]`n0x270410DE, NVIDIA GeForce RTX 4080, 48, 118.40, 320.00, 2730, 11201, 2240, 16376, 37, 30"
+    $t1 = ConvertFrom-NvSmiTelemetry -Text $smi -PreferDeviceId '2704'
+    Assert-Equal $t1.Name 'NVIDIA GeForce RTX 4080' 'preferred device 2704 selected'
+    Assert-Equal $t1.TempC 48 'temp parsed'
+    Assert-Equal $t1.PowerLimitW 320 'power limit parsed'
+    Assert-Equal $t1.VramTotalMiB 16376 'vram total parsed'
+    $t2 = ConvertFrom-NvSmiTelemetry -Text $smi
+    Assert-Equal $t2.DeviceId '1e82' 'default = first GPU'
+    Assert-True ($null -eq $t2.FanPct) '[N/A] fan -> null'
+    Assert-True ($null -eq (ConvertFrom-NvSmiTelemetry -Text 'garbage')) 'garbage -> null'
+
+    # 16c. Log line levels
+    Assert-Equal (Get-LogLineLevel -Line '[ERR] boom') 'err' 'ERR line'
+    Assert-Equal (Get-LogLineLevel -Line '  VERDICT        : FAIL') 'err' 'FAIL line'
+    Assert-Equal (Get-LogLineLevel -Line 'WARNING: Running without Administrator privileges') 'warn' 'WARNING line'
+    Assert-Equal (Get-LogLineLevel -Line '  Verdict       : NOT_UNLOCKED') 'warn' 'NOT_UNLOCKED is warn, not pass'
+    Assert-Equal (Get-LogLineLevel -Line '  [PASS] Check 01') 'pass' 'PASS line'
+    Assert-Equal (Get-LogLineLevel -Line 'Compute Check  : 786,432 threads | errors=0 | 0.81 ms') 'info' 'errors=0 is not an error'
+    Assert-Equal (Get-LogLineLevel -Line '> gpu-ul.ps1 upgrade') 'cmd' 'command echo'
+    Assert-Equal (Get-LogLineLevel -Line '--- Done (exit=0) ---') 'pass' 'Done exit 0'
+    Assert-Equal (Get-LogLineLevel -Line '--- Done (exit=1) ---') 'err' 'Done exit 1'
+
+    # 16d. 5-step mapping and status levels
+    Assert-Equal (Get-OneClickStepIndex -Stage 'InitConfig').Current 0 'InitConfig = step 0'
+    Assert-Equal (Get-OneClickStepIndex -Stage 'RebootToUnlock').Current 2 'RebootToUnlock = step 2'
+    Assert-True (Get-OneClickStepIndex -Stage 'AlreadyUnlocked').AllDone 'AlreadyUnlocked = all done'
+    $snap = [pscustomobject]@{
+        LiveGpuName = 'NVIDIA GeForce RTX 4080'; ExpectedUnlockedSMs = 78; LiveCudaSMs = 76; ActiveRelease = 'v2.3.0-rc7'; SsdiagName = 'ssdiag.exe'
+        TargetDrive = 'Z:'; TargetEfiExists = $false; TargetEfiSigner = ''; LoaderLogPassed = $false; LoaderLogExists = $true
+        AutoTaskInstalled = $false; IsTuringGpu = $false
+    }
+    $lv = Get-GpuUlStatusLevels -Snapshot $snap
+    Assert-Equal $lv.Gpu 'warn' '76 < 78 expected SMs -> warn'
+    Assert-Equal $lv.Release 'ok' 'release ok'
+    Assert-Equal $lv.Media 'err' 'missing EFI -> err'
+    Assert-Equal $lv.Audit 'warn' 'stale loader.log -> warn'
+    Assert-Equal $lv.Task 'warn' 'Ada without AutoTask -> warn'
+    $snap.IsTuringGpu = $true
+    Assert-Equal (Get-GpuUlStatusLevels -Snapshot $snap).Task 'ok' 'Turing without AutoTask -> ok'
+
+    # 16e. Theme palettes
+    $dark = Get-GpuUlThemePalette -Mode 'dark'
+    $light = Get-GpuUlThemePalette -Mode 'light'
+    foreach ($k in @('FormBack', 'Card', 'Border', 'Text', 'SubText', 'Accent', 'Ok', 'Warn', 'Err', 'Track', 'LogBack', 'CellOn', 'CellOff', 'CellRec', 'CellDef')) {
+        Assert-True ($dark.ContainsKey($k) -and $light.ContainsKey($k)) "palette key $k present"
+    }
+    Assert-True ($dark.FormBack.ToArgb() -ne $light.FormBack.ToArgb()) 'dark/light backgrounds differ'
+    Assert-True ((Get-GpuUlSystemTheme) -in @('dark', 'light')) 'system theme resolves to dark|light'
+    Assert-Equal (Get-GpuUlSystemTheme -Override 'dark') 'dark' 'override wins'
+
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('gpu-ul-gui-test-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $poller = $null
+    try {
+        # 16f. Topology discovery picks newest log WITH a matrix; boot-time freshness flag
+        $older = Join-Path $tmp 'ovr-post-20270101-090000.txt'
+        $newer = Join-Path $tmp 'scan-20270101-100000.txt'
+        Write-Utf8NoBom -Path $older -Content $scan
+        Write-Utf8NoBom -Path $newer -Content "===== ssdiag inventory v0.9.14 =====`nGPU 1: NVIDIA GeForce RTX 4080`n"
+        (Get-Item -LiteralPath $older).LastWriteTime = (Get-Date '2027-01-01 09:00:00')
+        (Get-Item -LiteralPath $newer).LastWriteTime = (Get-Date '2027-01-01 10:00:00')
+        $topo = Get-GpuUlLatestTopology -LogDir $tmp -BootTime (Get-Date '2027-01-01 08:30:00')
+        Assert-Equal $topo.Source 'ovr-post-20270101-090000.txt' 'inventory-only scan skipped, matrix log chosen'
+        Assert-True $topo.IsCurrentBoot 'log after boot = current'
+        Assert-Equal $topo.ActiveSms 74 'topology SM total'
+        $topoStale = Get-GpuUlLatestTopology -LogDir $tmp -BootTime (Get-Date '2027-01-01 09:30:00')
+        Assert-True (-not $topoStale.IsCurrentBoot) 'log before boot = stale'
+
+        # 16g. UTF-8 log tail returns only complete lines until -Final
+        $tailFile = Join-Path $tmp 'uac.log'
+        $enc = New-Object System.Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText($tailFile, "line-one`nline-tw", $enc)
+        $r1 = Read-GpuUlLogTail -Path $tailFile -Offset 0
+        Assert-Equal @($r1.Lines).Count 1 'one complete line'
+        Assert-Equal $r1.Lines[0] 'line-one' 'first line content'
+        [IO.File]::AppendAllText($tailFile, "o`n" + [char]0x5B8C + [char]0x6210 + "`ntail", $enc)
+        $r2 = Read-GpuUlLogTail -Path $tailFile -Offset $r1.Offset
+        Assert-Equal @($r2.Lines).Count 2 'two more complete lines'
+        Assert-Equal $r2.Lines[0] 'line-two' 'split line rejoined'
+        Assert-Equal $r2.Lines[1] ([string][char]0x5B8C + [char]0x6210) 'UTF-8 CJK line intact'
+        $r3 = Read-GpuUlLogTail -Path $tailFile -Offset $r2.Offset -Final
+        Assert-Equal $r3.Lines[0] 'tail' 'final partial line flushed'
+
+        # 16h. SmiPoller background thread + pause marker (cmd.exe stands in for nvidia-smi)
+        $marker = Join-Path $tmp 'ovr-race.inprogress'
+        $poller = New-GpuUlSmiPoller -FileName 'cmd.exe' -Arguments '/c echo 0x270410DE, NVIDIA GeForce RTX 4080, 45, 100.0, 320.0, 2730, 11201, 1024, 16376, 5, 30' -IntervalMs 250 -PauseMarkerPath $marker
+        $poller.Start()
+        $deadline = (Get-Date).AddSeconds(8)
+        while ($poller.Sequence -lt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        Assert-True ($poller.Sequence -ge 1) 'poller produced output'
+        $tp = ConvertFrom-NvSmiTelemetry -Text $poller.LatestOutput
+        Assert-Equal $tp.GpuClockMHz 2730 'poller output parses'
+        [IO.File]::WriteAllText($marker, 'race')
+        Start-Sleep -Milliseconds 700
+        $seqAtPause = $poller.Sequence
+        Start-Sleep -Milliseconds 900
+        Assert-True $poller.MarkerPaused 'pause marker detected'
+        Assert-Equal $poller.Sequence $seqAtPause 'no polling while OVR race marker exists'
+    } finally {
+        if ($null -ne $poller) { $poller.Stop() }
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Check 09 (optional): Live CUDA multi-SM verification

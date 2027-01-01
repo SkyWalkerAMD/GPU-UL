@@ -201,7 +201,11 @@ function Get-GpuUlLiveSnapshot {
     $liveCudaCores = 0
     $liveComputeMajor = 0
     $liveComputeMinor = 0
-    if ($IncludeFastCuda) {
+    $raceActive = $false
+    try {
+        $raceActive = Test-Path -LiteralPath (Get-OvrRaceMarkerPath -LogDir (Join-Path ([string]$cfg.workRoot) 'logs')) -PathType Leaf
+    } catch {}
+    if ($IncludeFastCuda -and -not $raceActive) {
         try {
             $c = Invoke-CudaSmVerify -BlocksPerSm 4 -ThreadsPerBlock 64 -Iterations 16
             if ($c -and $c.SmCount -gt 0) {

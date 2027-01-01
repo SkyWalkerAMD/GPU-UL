@@ -66,3 +66,18 @@ Configuration is loaded in `lib/Common.ps1` in increasing priority:
 | `RebootToUnlock` | Signed media ready on a normal boot | Ensure AutoTask ready, preview matched firmware GUID, confirm, arm one-shot `BootNext` |
 
 Desktop shortcuts (`gpu-ul.ps1 shortcut`) create `GPU-UL Console.lnk` (non-elevated; elevates via UAC on demand) and `GPU-UL One-Click Reboot Unlock.lnk` (with Shell Link Header `SLDF_RUNAS_USER` bit `0x20` at offset `0x15` and interactive confirmation before rebooting).
+
+## 5. Visual Console Internals (`v0.2.7`)
+
+`gpu-ul-gui.ps1` keeps every blocking operation off the WinForms UI thread:
+
+| Concern | Mechanism | Notes |
+| --- | --- | --- |
+| Status snapshot + fast CUDA probe + core map | Dedicated background runspace (`[powershell]::BeginInvoke`) polled by a 120 ms UI timer | The runspace dot-sources `lib/*.ps1` once; results are rendered on the UI thread only |
+| Live telemetry | Compiled C# `GpuUl.SmiPoller` thread running `nvidia-smi --query-gpu=... --format=csv,noheader,nounits` every 2 s | No PowerShell code on the worker thread (avoids the PS 5.1 runspace-affinity deadlock class); 8 s hard timeout per call |
+| Elevated (UAC) tasks | Hidden elevated wrapper appends child output to a temp UTF-8 log; the UI timer tails it with `Read-GpuUlLogTail` (complete lines only, CJK-safe) | Replaces the previous blocking `Start-Process -Wait` |
+| Theme | `Get-GpuUlSystemTheme` reads `HKCU\...\Themes\Personalize\AppsUseLightTheme` every 3 s; `Get-GpuUlThemePalette` returns a dark or light palette; `GpuUl.NativeTheme` sets the DWM dark title bar | Header and log console stay dark in both modes |
+
+Timing safety: `gpu-ul.ps1 unlock` creates `<workRoot>\logs\ovr-race.inprogress` (via `Get-OvrRaceMarkerPath`) for the duration of the `--ovr-race` call and always removes it in `finally`. While the marker exists, `GpuUl.SmiPoller` skips polling and `Get-GpuUlLiveSnapshot` skips the CUDA probe, so neither can touch the GPU during the driver-enable window. The GUI additionally pauses telemetry whenever any task it launched is running.
+
+The SM / TPC core map comes from `Get-GpuUlLatestTopology`, which scans the newest `scan-*.txt` / `ovr-post-*.txt` / `ovr-pre-*.txt` logs, takes the first one that contains a GPC x TPC matrix (`Parse-SsdiagOutput` -> `GpcMatrix`), and flags whether it was written after `LastBootUpTime` (current boot) or is stale.

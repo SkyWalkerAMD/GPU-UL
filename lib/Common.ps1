@@ -86,6 +86,15 @@ function Test-NvidiaTuringGpu {
     return $false
 }
 
+function Get-OvrRaceMarkerPath {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LogDir
+    )
+    # Present only while the timing-critical Ada OVR race runs; GUI telemetry and CUDA probes back off.
+    return (Join-Path $LogDir 'ovr-race.inprogress')
+}
+
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)

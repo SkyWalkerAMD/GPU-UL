@@ -2,6 +2,25 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.7] - 2027-01-01
+
+### Changed
+- **Redesigned Visual Console (`gpu-ul-gui.ps1`)**: Rebuilt on `TableLayoutPanel` cards with DPI-aware scaling (`AutoScaleDimensions` 96 DPI), auto-maximizing when the window does not fit the screen working area.
+  - **Follows the Windows light/dark app theme** (`AppsUseLightTheme`, re-checked every 3 s) with matching DWM dark title bar; header and log console stay dark in both modes.
+  - **5-step progress bar** (`Configure -> Deploy Media -> Reboot Unlock -> OS SM Unlock -> CUDA Verify`; Turing shows `UEFI SM Unlock`).
+  - **Status rows with green / yellow / red dots**, `...` ellipsis for long paths, and full-text tooltips.
+  - **SM / TPC core map**: GPC x TPC grid (ON / OFF / REC / DEF colors) from the newest `scan` / `ovr-post` log with die summary, current-boot vs. stale indicator, and a `Scan Cores` button.
+  - **Live GPU telemetry card**: temperature, board power vs. limit, core / memory clocks, VRAM, load, and fan via `nvidia-smi` every 2 s with color bars.
+  - **Color-coded log** (`RichTextBox`) with `Copy Log` / `Export Log` / `Clear Log`, auto-trimmed beyond 6,000 lines.
+  - Disabled primary buttons are visibly dimmed; `&` in labels/buttons is no longer swallowed as a mnemonic.
+- **No more UI freezes**: status refresh and the fast CUDA probe run in a background runspace; elevated (UAC) tasks stream their output live (UTF-8 tail, CJK-safe) instead of blocking the window with `Start-Process -Wait`.
+
+### Added
+- **`lib/GuiSupport.ps1`**: `Get-GpuUlSystemTheme`, `Get-GpuUlThemePalette`, `Get-OneClickStepIndex`, `Get-GpuUlStatusLevels`, `Get-LogLineLevel`, `ConvertFrom-NvSmiTelemetry`, `Get-GpuUlLatestTopology`, `Read-GpuUlLogTail`, and compiled C# `GpuUl.SmiPoller` / `GpuUl.NativeTheme`.
+- **`Parse-SsdiagOutput` -> `GpcMatrix`** (`lib/Parsers.ps1`): full per-GPC TPC tag matrix (last occurrence wins).
+- **OVR race timing guard**: `gpu-ul.ps1 unlock` now holds `<workRoot>\logs\ovr-race.inprogress` (`Get-OvrRaceMarkerPath`, `lib/Common.ps1`) during `--ovr-race`; telemetry polling and the snapshot CUDA probe back off while it exists.
+- **Check 16 (`tests/Run-Tests.ps1`)** and an extended GUI smoke test (both palettes, every custom painter, color log, optional `-SnapshotDir` PNG export).
+
 ## [0.2.6] - 2026-12-31
 
 ### Fixed
