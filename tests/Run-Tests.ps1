@@ -836,6 +836,258 @@ Invoke-TestCase 'Check 16 - GUI helpers: GPC matrix, telemetry, topology, log le
     }
 }
 
+# Check 17: Upstream v2.3.0-rc8 & ssdiag 0.9.16 adaptation (SemVer, Pascal read-only, 4-family loader.log, rc8 tx.ini, OneClick, CudaVerify)
+Invoke-TestCase 'Check 17 - v2.3.0-rc8 & ssdiag 0.9.16: SemVer, Pascal, 4-family loader.log, rc8 tx.ini, ReadOnly OneClick' {
+    # 17a. SemVer comparator & version ordering
+    Assert-True ((Compare-GpuUlVersionTag -A 'ssdiag-x86_64-windows-0.9.16.exe' -B 'ssdiag-x86_64-windows-0.9.9.exe') -gt 0) '0.9.16 > 0.9.9'
+    Assert-True ((Compare-GpuUlVersionTag -A 'ssdiag-x86_64-windows-0.10.0.exe' -B 'ssdiag-x86_64-windows-0.9.16.exe') -gt 0) '0.10.0 > 0.9.16'
+    Assert-True ((Compare-GpuUlVersionTag -A 'ssdiag-x86_64-windows-0.9.14-fix492-522.exe' -B 'ssdiag-x86_64-windows-0.9.14.exe') -gt 0) 'hotfix -fix > base'
+    Assert-True ((Compare-GpuUlVersionTag -A 'ssdiag-x86_64-windows-0.9.16.exe' -B 'ssdiag-x86_64-windows-0.9.16-rc1.exe') -gt 0) 'final > -rc1'
+    Assert-True ((Compare-GpuUlVersionTag -A 'v2.3.0' -B 'v2.3.0-rc10') -gt 0) 'v2.3.0 > v2.3.0-rc10'
+    Assert-True ((Compare-GpuUlVersionTag -A 'v2.3.0-rc10' -B 'v2.3.0-rc9') -gt 0) 'v2.3.0-rc10 > v2.3.0-rc9'
+
+    # 17b. Family classification (Pascal/Hopper/Blackwell read-only vs Turing/Ampere/Ada in-scope)
+    Assert-True (Test-NvidiaPascalGpu -DeviceId '1b06') '1b06 (GTX 1080 Ti) is Pascal'
+    Assert-True (Test-NvidiaPascalGpu -DieName 'GP100') 'GP100 is Pascal'
+    Assert-True (-not (Test-NvidiaPascalGpu -DeviceId '2704' -DieName 'AD103')) 'AD103 is not Pascal'
+    $cPas = Get-NvidiaGpuFamilyClass -DeviceId '1b06' -ComputeMajor 6 -ComputeMinor 1
+    Assert-Equal $cPas.FamilyClass 'pascal' 'Pascal family class'
+    Assert-True ($cPas.IsPascal -and $cPas.IsReadOnly -and (-not $cPas.InScope) -and (-not $cPas.NeedsOsOvr)) 'Pascal read-only flags'
+    $cAmp = Get-NvidiaGpuFamilyClass -DeviceId '2207' -ComputeMajor 8 -ComputeMinor 6
+    Assert-Equal $cAmp.FamilyClass 'ampere' 'Ampere family class'
+    Assert-True ($cAmp.IsAmpere -and $cAmp.InScope -and (-not $cAmp.IsReadOnly) -and (-not $cAmp.NeedsOsOvr)) 'Ampere in-scope without Ada OVR'
+    $cTu11 = Get-NvidiaGpuFamilyClass -DeviceId '2184' -ComputeMajor 7 -ComputeMinor 5
+    Assert-Equal $cTu11.FamilyClass 'turing-tu11x' 'TU11x family class'
+    Assert-True ($cTu11.IsTuring -and $cTu11.IsTuringTu11x -and (-not $cTu11.NeedsOsOvr)) 'TU11x flags'
+    $cAda = Get-NvidiaGpuFamilyClass -DeviceId '2704' -ComputeMajor 8 -ComputeMinor 9
+    Assert-True ($cAda.IsAda -and $cAda.InScope -and $cAda.NeedsOsOvr) 'Ada needs OS OVR'
+    $cBlk = Get-NvidiaGpuFamilyClass -ComputeMajor 12 -ComputeMinor 0
+    Assert-True ($cBlk.FamilyClass -eq 'blackwell' -and $cBlk.IsReadOnly -and (-not $cBlk.InScope)) 'Blackwell read-only'
+
+    # 17c. ssdiag 0.9.16 Pascal GP102/GP100, unreadable GPC row, STAT_GPC unreadable, and GR_UNIT_TPC 4-state
+    $pascalScan = @"
+===== ssdiag inventory v0.9.16 (read-only; no admin, no driver) =====
+GPU 1: NVIDIA GeForce GTX 1080 Ti
+GPU 1 PCI: 10de:1b06 SUBSYS 120f10de BDF 01:00.0
+GPU 1 family: outside the tu10x/ga10x/ad10x families - OUT-OF-SCOPE
+--- Pascal/10-series full scan (read-only; PMC_BOOT_0=0x132000a1 die=0x132 GP102) ---
+  PASCAL DIE GP102: 6 GPC x 5 TPC x 1 SM = 30 TPC / 30 SM full die
+  GPC0  [OFF] [ ON] [ ON] [ ON] [ ON]   4 TPC / 4 SM
+  GPC1  [DEF] [ ON] [ ON] [ ON] [ ON]   4 TPC / 4 SM
+  GPC2  [?? ] [?? ] [?? ] [?? ] [?? ]  unreadable
+  total: 28/30 TPC active = 28/30 SM (GP102: 6 GPC x 5 TPC x 1 SM; 1 TPC = 1 SM)
+VERDICT [pascal]: read-only scan only - no FEAT SS/OVR unlock track
+"@
+    $pp = Parse-SsdiagOutput -Text $pascalScan
+    Assert-True ($pp.IsPascal -and $pp.IsReadOnly -and (-not $pp.InScope)) 'Pascal read-only detected'
+    Assert-Equal $pp.DieName 'GP102' 'PASCAL DIE GP102 extracted'
+    Assert-Equal $pp.SmPerTpc 1 'GP102 1 TPC = 1 SM'
+    Assert-Equal $pp.CoresPerSm 128 'GP102 128 CUDA/SM'
+    Assert-Equal $pp.MaxUnlockSms 28 'Pascal zero fake unlock delta'
+    Assert-Equal $pp.MaxUnlockCuda 3584 'GP102 28 * 128 = 3584 CUDA'
+    Assert-Equal @($pp.GpcMatrix).Count 3 'unreadable GPC2 row preserved in GpcMatrix'
+    Assert-Equal $pp.GpcMatrix[2].Tags[0] '??' 'unreadable cell tag trimmed to ??'
+
+    $gp100Scan = @"
+  PASCAL DIE GP100: 6 GPC x 5 TPC x 2 SM = 30 TPC / 60 SM full die
+  total: 30/30 TPC active = 60/60 SM (GP100: 6 GPC x 5 TPC x 2 SM; 1 TPC = 2 SM)
+VERDICT [pascal]: read-only scan only
+"@
+    $p100 = Parse-SsdiagOutput -Text $gp100Scan
+    Assert-Equal $p100.SmPerTpc 2 'GP100 1 TPC = 2 SM'
+    Assert-Equal $p100.CoresPerSm 64 'GP100 64 CUDA/SM'
+    Assert-Equal $p100.MaxUnlockCuda 3840 'GP100 60 * 64 = 3840 CUDA'
+
+    $mismatchScan = @"
+  GR_UNIT_TPC sum=39 (readable 7/7 GPCs)  STATUS_OPT_TPC_GPC active=39/40 (SUM MATCH, PER-GPC MISMATCH)
+  verdict: STAT_GPC unreadable - active counts and cut classification unavailable
+"@
+    $pmm = Parse-SsdiagOutput -Text $mismatchScan
+    Assert-Equal $pmm.GrUnitTpcComparison 'SUM MATCH, PER-GPC MISMATCH' 'PR #562 4-state comparison parsed'
+    Assert-True $pmm.StatGpcBad 'PR #563 STAT_GPC unreadable flagged'
+
+    # 17d. Test-LoaderLog rc8 non-fatal REFUSED immunity, 4 families (ad102/ga102 AON42/tu11x), and fatal negatives
+    $now = Get-Date
+    $adaRc8WithRefused = @"
+[100ms] INFO : loader::logging: nv-uefi-unlocker v2.3.0-rc8
+[200ms] INFO : loader::acpi_widen: ACPI-WIDEN: REFUSED - platform already has an active >4 GiB _CRS window - zero writes
+[250ms] INFO : loader::main: REBAR-ROUTE-AUTO: config read-only probe refused (not Turing) - zero writes; skipping to next candidate
+[260ms] INFO : loader::rebar_place: REBAR-PLACE: REFUSED - insufficient headroom
+[265ms] INFO : loader::tx: SELECTOR RESULT: rebar pair SKIPPED - Stage B placement refused this geometry
+[300ms] INFO : loader::main: TX: device 10de:2704 -> asset family 'ad102'
+[400ms] INFO : loader::tx_booter: POST-BOOT: SEC2 MAILBOX0=0x67b00001 WPR2_HI=0x3ff6e00
+[410ms] INFO : loader::tx_booter: POST-BOOT: Ada gates FEAT_PLM=0xffffffff XVE_PLM(0x88ff4)=0xffffffff RECONFIG_PLM(0x8200d8)=0xffffffff
+[420ms] INFO : loader::tx: SELECTOR RESULT: SS0=0x88888888 SS1=0x8
+[425ms] INFO : loader::tx: SELECTOR RESULT: QUADRO 0x823808=0x03900888 (was 0x01100080) READOUT_0 0x823814=0x00000233->0x00000300
+[500ms] INFO : loader::tx_booter: POST-GOP: Ada gates XVE_PLM=0xffffffff RECONFIG_PLM=0xffffffff (gates intact after GOP reconnect)
+[510ms] INFO : loader::tx: HANDOFF-OUT: canary=intact(0x0164c0de/0x0165cafe) | tu10x:unlock=false ga/ada:ss0_unlock=true ss1_unlock=true plm_open=true
+[600ms] INFO : loader::acpi_patch: ACPI-PATCH: INI-REFUSED: arm skipped
+[700ms] INFO : loader::chainload: CHAIN-BOUNDARY: StartImage enter
+"@
+    $rAdaRc8 = Test-LoaderLog -Text $adaRc8WithRefused -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True $rAdaRc8.Passed ('rc8 Ada log with non-fatal REFUSED lines MUST pass: ' + ($rAdaRc8.FailureReasons -join '; '))
+    Assert-True (-not $rAdaRc8.Stopped) 'non-fatal REFUSED lines do not trip Stopped'
+    Assert-Equal $rAdaRc8.RebarStatus 'Skipped' 'ReBAR skipped recorded'
+    Assert-Equal $rAdaRc8.AcpiWidenStatus 'Skipped' 'ACPI-WIDEN skipped recorded'
+
+    $ga102Aon42Log = @"
+[100ms] INFO : loader::logging: nv-uefi-unlocker v2.3.0-rc8
+[200ms] INFO : loader::main: TX: device 10de:2207 -> asset family 'ga102'
+[210ms] INFO : loader::main: TX: payload fnv1a32=0xeac06958 matches the pinned image (ga102 aon-all optional 42-write)
+[300ms] INFO : loader::tx_booter: POST-BOOT: FEAT_PLM=0xffffffff SS0=0x88888888 SS1=0x8
+[301ms] INFO : loader::tx_booter: POST-BOOT: SEC2 MAILBOX0=0xd81ab000 WPR2_HI=0x5ffee00
+[302ms] INFO : loader::tx_booter: POST-BOOT: WITNESS 0x1480=0xc0de7778 0x1484=0x00000000 0x1488=0x00000000 0x148c=0x00000000
+[310ms] INFO : loader::tx: SELECTOR RESULT: SS0=0x88888888 SS1=0x8
+[320ms] INFO : loader::tx: POST-FLR: QUADRO ovr=0x03900888 readout0=0x00000300
+[330ms] INFO : loader::tx: POST-FLR ECC [sram]: OK
+[340ms] INFO : loader::tx: POST-FLR MSIX: OK
+[350ms] INFO : loader::tx: POST-FLR REBAR_CAP: OK sel=14 (top=262144 MiB)
+[360ms] INFO : loader::tx: POST-FLR SRIOV: OK 71c=0x0 ce4=0x4 rebar_hdr=0x1 sriov_hdr=0x1 vfs=0x4 (total=4)
+[500ms] INFO : loader::tx: HANDOFF-OUT: canary=intact(0x0164c0de/0x0165cafe) | tu10x:unlock=false ga/ada:ss0_unlock=true ss1_unlock=true plm_open=true
+[600ms] INFO : loader::chainload: CHAIN-BOUNDARY: StartImage enter
+"@
+    $rGa = Test-LoaderLog -Text $ga102Aon42Log -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True $rGa.Passed ('GA102 AON42 log MUST pass even under -RequireAdaThreeGates: ' + ($rGa.FailureReasons -join '; '))
+    Assert-True ($rGa.IsAmpere -and $rGa.Ga102Aon42 -and $rGa.QuadroActive) 'GA102 AON42 + Quadro detected'
+    Assert-Equal $rGa.EccStatus 'sram:OK' 'ECC sram:OK parsed'
+    Assert-Equal $rGa.MsixStatus 'OK' 'MSIX OK parsed'
+    Assert-Equal $rGa.RebarCapStatus 'OK' 'REBAR_CAP OK parsed'
+    Assert-Equal $rGa.SriovStatus 'OK' 'SRIOV OK parsed'
+
+    $tu11xLog = @"
+[100ms] INFO : loader::logging: nv-uefi-unlocker v2.3.0-rc8
+[200ms] INFO : loader::main: TX: device 10de:2189 -> asset family 'tu11x'
+[300ms] INFO : loader::tx_booter: POST-BOOT: TU11X-GEN3 four-gate payload verified (all four PLM gates open)
+[310ms] INFO : loader::tx: TU11X-GEN3: host fuse-shadow stage verified; four PLM gates left OPEN
+[320ms] INFO : loader::devid_host: DEVID: SUCCESS - card now reports 10de:2182 (B=21c2)
+[350ms] INFO : loader::tx: POST-FLR: verified (clean FLR + TU11X-GEN3 fuse shadows active, Gen3 capability present; four PLM gates kept open)
+[400ms] INFO : loader::tx_booter: POST-GOP: TU11X-GEN3 gates=[0xffffffff] open=true CANARY=intact(0x0164c0de/0x0165cafe)
+[500ms] INFO : loader::tx: HANDOFF-OUT: canary=intact(0x0164c0de/0x0165cafe) | tu10x:unlock=false ga/ada:ss0_unlock=false ss1_unlock=false plm_open=false
+[600ms] INFO : loader::chainload: CHAIN-BOUNDARY: StartImage enter
+"@
+    $rTu11 = Test-LoaderLog -Text $tu11xLog -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True $rTu11.Passed ('TU11x 4-gate log MUST pass: ' + ($rTu11.FailureReasons -join '; '))
+    Assert-True ($rTu11.IsTu11x -and $rTu11.IsTuring) 'TU11x family detected'
+    Assert-Equal $rTu11.DevidSwap '10de:2182' 'DEVID swap parsed'
+
+    # Fatal negative controls
+    $rAbort = Test-LoaderLog -Text "nv-uefi-unlocker v2.3.0-rc8`nCONFIRM: key Escape during the 3s armed countdown - ABORT (no GPU writes this boot)" -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now
+    Assert-True ((-not $rAbort.Passed) -and $rAbort.TimedOut) 'armed countdown user abort rejected'
+    $rRegress = Test-LoaderLog -Text ($adaRc8WithRefused -replace 'gates intact after GOP reconnect', 'gates NOT intact - XVE_PLM changed') -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True ((-not $rRegress.Passed) -and $rRegress.Stopped) 'POST-GOP Ada gate regression rejected'
+    $rIniRef = Test-LoaderLog -Text ($adaRc8WithRefused + "`nINFO : loader::config: INI-REFUSED: duplicate key") -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True ((-not $rIniRef.Passed) -and $rIniRef.Stopped) 'top-level INI-REFUSED rejected'
+    $rHalt = Test-LoaderLog -Text ($adaRc8WithRefused + "`nREBAR: CRITICAL - restore failed, halting without chain-load") -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True ((-not $rHalt.Passed) -and $rHalt.Stopped) 'CRITICAL halting without chain-load rejected'
+    $rStop = Test-LoaderLog -Text ($adaRc8WithRefused + "`n[520ms] ERROR: loader::tx: STOP: post-FLR verification failed") -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True ((-not $rStop.Passed) -and $rStop.Stopped) 'scoped STOP marker rejected'
+    $rTu11Regress = Test-LoaderLog -Text ($tu11xLog -replace 'open=true', 'open=false') -LogTimestamp $now.AddSeconds(-5) -BootTimestamp $now -RequireAdaThreeGates
+    Assert-True ((-not $rTu11Regress.Passed) -and $rTu11Regress.Stopped) 'TU11X POST-GOP open=false regression rejected'
+
+    # 17e. Media.ps1 rc8 tx.ini preservation (bare keys + inline comment + repeatable keys + post-merge SHA-256 parity + -Ga102Payload guard)
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('gpu-ul-rc8-test-' + [guid]::NewGuid().ToString('N'))
+    $src = Join-Path $tmp 'src'
+    $dst = Join-Path $tmp 'dst'
+    $bak = Join-Path $tmp 'bak'
+    New-Item -ItemType Directory -Force -Path $src, $dst, $bak | Out-Null
+    try {
+        $existingIni = @(
+            'i_know_what_i_am_doing = 5',
+            'rebar = 01:00.0=14/8',
+            'rebar = 02:00.0=13/8',
+            'rebar_route = auto',
+            'rebar_realloc = auto',
+            'acpi_widen = auto',
+            'ecc = sram',
+            'msix#inline',
+            'devid_swap'
+        ) -join "`n"
+        Write-Utf8NoBom -Path (Join-Path $dst 'tx.ini') -Content ($existingIni + "`n")
+        Write-Utf8NoBom -Path (Join-Path $src 'tx.ini') -Content "i_know_what_i_am_doing = 3`n"
+        $copied1 = Deploy-StagedToTarget -SourceRoot $src -TargetPath $dst -BackupDir $bak -SkipFat32VolumeCheck
+        $txItem = @($copied1 | Where-Object { $_.RelativePath -eq 'tx.ini' })[0]
+        Assert-Equal $txItem.Sha256 (Get-FileSha256Lower -Path (Join-Path $dst 'tx.ini')) 'post-merge tx.ini SHA-256 matches returned entry'
+        $m1 = Get-Content -LiteralPath (Join-Path $dst 'tx.ini') -Raw -Encoding UTF8
+        Assert-True ($m1 -match 'i_know_what_i_am_doing = 3' -and $m1 -notmatch 'i_know_what_i_am_doing = 5') 'managed AutoRun updated'
+        Assert-True ($m1 -match 'rebar = 01:00\.0=14/8' -and $m1 -match 'rebar = 02:00\.0=13/8') 'both repeatable rebar lines preserved'
+        Assert-True ($m1 -match '(?m)^msix#inline$' -and $m1 -match '(?m)^devid_swap$') 'bare rc8 keys (incl. no-space inline comment) preserved'
+        Assert-True ($m1 -match 'rebar_route = auto' -and $m1 -match 'ecc = sram') 'rc8 key=value arms preserved'
+
+        # AutoRun turned off ($src has no tx.ini): strip stale i_know_what_i_am_doing = 3 while preserving custom rc8 keys
+        Remove-Item -LiteralPath (Join-Path $src 'tx.ini') -Force
+        [void](Deploy-StagedToTarget -SourceRoot $src -TargetPath $dst -BackupDir $bak -SkipFat32VolumeCheck)
+        $m2 = Get-Content -LiteralPath (Join-Path $dst 'tx.ini') -Raw -Encoding UTF8
+        Assert-True ($m2 -notmatch 'i_know_what_i_am_doing') 'stale managed AutoRun stripped when disabled'
+        Assert-True ($m2 -match 'rebar_route = auto' -and $m2 -match '(?m)^msix#inline$') 'custom rc8 keys retained after stripping managed keys'
+
+        # -Ga102Payload guard: pre-rc8 maker rejected, rc8 maker receives aon-all and omits default
+        $wOld = Join-Path $tmp 'work-old'
+        $relOld = Join-Path $wOld 'v2.3.0-rc7'
+        New-Item -ItemType Directory -Force -Path $relOld | Out-Null
+        Write-Utf8NoBom -Path (Join-Path $relOld 'make-usbroot.ps1') -Content "param([string]`$Family,[string]`$Out,[string]`$Work,[string]`$AutoRun,[switch]`$NoMarkerPrompt,[switch]`$NoInstallPrompt)`n"
+        $oldRejected = $false
+        try {
+            [void](Build-StagedUsbRoot -WorkRoot $wOld -Tag 'v2.3.0-rc7' -Ga102Payload 'aon-all')
+        } catch {
+            if ($_.Exception.Message -match 'does not support -Ga102Payload aon-all') { $oldRejected = $true }
+        }
+        Assert-True $oldRejected 'pre-rc8 maker rejects -Ga102Payload aon-all'
+
+        $wNew = Join-Path $tmp 'work-new'
+        $relNew = Join-Path $wNew 'v2.3.0-rc8'
+        New-Item -ItemType Directory -Force -Path $relNew | Out-Null
+        $rc8Maker = @'
+param([string]$Family,[string]$Out,[string]$Work,[string]$AutoRun,[string]$Ga102Payload = 'default',[switch]$NoMarkerPrompt,[switch]$NoInstallPrompt)
+$efiDir = Join-Path $Out 'EFI\BOOT'
+New-Item -ItemType Directory -Force -Path $efiDir | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $efiDir 'BOOTX64.EFI'), [byte[]]@(0x4D, 0x5A, 0x90, 0x00))
+$bound = $PSBoundParameters.ContainsKey('Ga102Payload')
+$json = ('{"ga102_payload":"' + $Ga102Payload + '","bound":' + ($bound.ToString().ToLowerInvariant()) + '}')
+[IO.File]::WriteAllText((Join-Path $Out 'nvuu-stick.json'), $json, (New-Object Text.UTF8Encoding($false)))
+'@
+        Write-Utf8NoBom -Path (Join-Path $relNew 'make-usbroot.ps1') -Content ($rc8Maker.Replace("`r`n", "`n") + "`n")
+        $bDef = Build-StagedUsbRoot -WorkRoot $wNew -Tag 'v2.3.0-rc8' -Ga102Payload 'default'
+        $jDef = (Get-Content -LiteralPath (Join-Path $bDef.UsbRoot 'nvuu-stick.json') -Raw) | ConvertFrom-Json
+        Assert-True (-not $jDef.bound) 'default leaves -Ga102Payload unbound for non-GA102 safety'
+        $bAon = Build-StagedUsbRoot -WorkRoot $wNew -Tag 'v2.3.0-rc8' -Ga102Payload 'aon-all'
+        $jAon = (Get-Content -LiteralPath (Join-Path $bAon.UsbRoot 'nvuu-stick.json') -Raw) | ConvertFrom-Json
+        Assert-True ($jAon.bound -and $bAon.Ga102Payload -eq 'aon-all') 'aon-all binds -Ga102Payload and reads nvuu-stick.json'
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    # 17f. OneClick ReadOnlyScanOnly (Pascal) and Ampere UEFI-done routing
+    $sPas = [pscustomobject]@{
+        ConfigPresent = $false; TargetDrive = ''; ActiveRelease = ''; TargetEfiExists = $false
+        LoaderLogPassed = $false; ExpectedUnlockedSMs = 0; IsReadOnlyGpu = $true; IsPascalGpu = $true
+        LiveGpuName = 'NVIDIA GeForce GTX 1080 Ti'; LiveCudaSMs = 28; LiveCudaCores = 3584
+    }
+    $pPas = Resolve-OneClickPlan -Snapshot $sPas
+    Assert-Equal $pPas.Stage 'ReadOnlyScanOnly' 'Pascal routed to ReadOnlyScanOnly'
+    $lvPas = Get-GpuUlStatusLevels -Snapshot $sPas
+    Assert-Equal $lvPas.Media 'idle' 'Pascal media status neutral'
+    Assert-Equal $lvPas.Task 'ok' 'Pascal AutoTask status ok'
+
+    $sAmpDone = [pscustomobject]@{
+        ConfigPresent = $true; TargetDrive = 'Z:'; ActiveRelease = 'v2.3.0-rc8'; TargetEfiExists = $true
+        LoaderLogPassed = $true; ExpectedUnlockedSMs = 0; IsAmpereGpu = $true; IsTuringGpu = $false
+        LiveGpuName = 'NVIDIA GeForce RTX 3070 Ti'; LiveCudaSMs = 48; LiveCudaCores = 6144
+    }
+    $pAmp = Resolve-OneClickPlan -Snapshot $sAmpDone
+    Assert-Equal $pAmp.Stage 'AlreadyUnlocked' 'Ampere UEFI unlocked skips Ada UnlockNow -> AlreadyUnlocked'
+
+    # 17g. CudaVerify CoresPerSm (GP100 sm_60=64, GP102 sm_61=128) & BuildPtx (sm_61=6.5, sm_120=8.8)
+    Initialize-GpuUlCudaInterop
+    $tCuda = [GpuUl.CudaVerifier]
+    $bf = [Reflection.BindingFlags]'NonPublic, Static'
+    Assert-Equal ($tCuda.GetMethod('CoresPerSm', $bf).Invoke($null, @(6, 0))) 64 'sm_60 GP100 = 64 cores/SM'
+    Assert-Equal ($tCuda.GetMethod('CoresPerSm', $bf).Invoke($null, @(6, 1))) 128 'sm_61 GP102 = 128 cores/SM'
+    $ptx61 = [string]$tCuda.GetMethod('BuildPtx', $bf).Invoke($null, @(6, 1, 16))
+    $ptx120 = [string]$tCuda.GetMethod('BuildPtx', $bf).Invoke($null, @(12, 0, 16))
+    Assert-True ($ptx61 -match '\.version 6\.5') 'sm_61 emits PTX 6.5'
+    Assert-True ($ptx120 -match '\.version 8\.7') 'sm_120 emits PTX 8.7 (CUDA 12.8 R570+ compat)'
+}
+
 # Check 09 (optional): Live CUDA multi-SM verification
 if ($RunLiveCuda) {
     Invoke-TestCase 'Check 09 - Live zero-Python nvcuda.dll multi-SM compute check' {

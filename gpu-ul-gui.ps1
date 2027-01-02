@@ -247,7 +247,7 @@ function Build-GpuUlGuiForm {
     $root.Controls.Add($header, 0, 0)
 
     $lblBrand = New-Object System.Windows.Forms.Label
-    $lblBrand.Text = 'GPU-UL v0.2.7'
+    $lblBrand.Text = 'GPU-UL v0.2.8'
     $lblBrand.Font = $script:Fonts.Brand
     $lblBrand.Dock = 'Fill'
     $lblBrand.TextAlign = 'MiddleLeft'
@@ -486,6 +486,14 @@ function Test-SnapshotTuring {
     return ($script:LastSnapshot -and ($script:LastSnapshot.PSObject.Properties.Match('IsTuringGpu').Count -gt 0) -and [bool]$script:LastSnapshot.IsTuringGpu)
 }
 
+function Test-SnapshotAmpere {
+    return ($script:LastSnapshot -and ($script:LastSnapshot.PSObject.Properties.Match('IsAmpereGpu').Count -gt 0) -and [bool]$script:LastSnapshot.IsAmpereGpu)
+}
+
+function Test-SnapshotReadOnly {
+    return ($script:LastSnapshot -and ($script:LastSnapshot.PSObject.Properties.Match('IsReadOnlyGpu').Count -gt 0) -and [bool]$script:LastSnapshot.IsReadOnlyGpu)
+}
+
 function Draw-GpuUlStepper {
     param([System.Drawing.Graphics]$Gfx, [int]$PanelWidth, [int]$PanelHeight)
     $p = $script:Palette
@@ -495,7 +503,13 @@ function Draw-GpuUlStepper {
     $pen.Dispose()
     $Gfx.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 
-    $unlockKey = if (Test-SnapshotTuring) { 'StepUnlockTuring' } else { 'StepUnlock' }
+    $unlockKey = if (Test-SnapshotTuring) {
+        'StepUnlockTuring'
+    } elseif (Test-SnapshotAmpere) {
+        'StepUnlockAmpere'
+    } else {
+        'StepUnlock'
+    }
     $labels = @((Get-UiText 'StepConfig'), (Get-UiText 'StepDeploy'), (Get-UiText 'StepReboot'), (Get-UiText $unlockKey), (Get-UiText 'StepVerify'))
     $stage = if ($script:LastPlan) { [string]$script:LastPlan.Stage } else { '' }
     $idx = Get-OneClickStepIndex -Stage $stage
@@ -872,7 +886,14 @@ function Render-GpuUlSnapshot {
     if ($Snap.SsdiagName) { $relTxt += "  |  $($Snap.SsdiagName)" }
     Set-StatusRow -Key 'Release' -Text $relTxt -Level $levels.Release
 
-    $mediaTxt = if ($Snap.TargetDrive) {
+    $isReadOnly = [bool]($Snap.PSObject.Properties.Match('IsReadOnlyGpu').Count -gt 0 -and $Snap.IsReadOnlyGpu)
+    $isTuring = [bool]($Snap.PSObject.Properties.Match('IsTuringGpu').Count -gt 0 -and $Snap.IsTuringGpu)
+    $isAmpere = [bool]($Snap.PSObject.Properties.Match('IsAmpereGpu').Count -gt 0 -and $Snap.IsAmpereGpu)
+    $busy = (Test-GpuUlTaskActive)
+
+    $mediaTxt = if ($isReadOnly) {
+        Get-UiText 'MediaReadOnlyMode'
+    } elseif ($Snap.TargetDrive) {
         if ($Snap.TargetEfiExists) {
             "$($Snap.TargetDrive)\EFI\BOOT\BOOTX64.EFI  |  $($Snap.TargetEfiSigner)  |  SHA256=$($Snap.TargetEfiSha256)..."
         } else {
@@ -883,12 +904,26 @@ function Render-GpuUlSnapshot {
     }
     Set-StatusRow -Key 'Media' -Text $mediaTxt -Level $levels.Media
 
-    $auditTxt = if ($Snap.LoaderLogExists) { $Snap.LoaderLogSummary } else { '(no loader.log on target)' }
+    $auditTxt = if ($isReadOnly) {
+        'N/A (read-only)'
+    } elseif ($Snap.LoaderLogExists) {
+        $Snap.LoaderLogSummary
+    } else {
+        '(no loader.log on target)'
+    }
     Set-StatusRow -Key 'Audit' -Text $auditTxt -Level $levels.Audit
 
-    $isTuring = [bool]($Snap.PSObject.Properties.Match('IsTuringGpu').Count -gt 0 -and $Snap.IsTuringGpu)
-    $busy = (Test-GpuUlTaskActive)
-    if ($isTuring) {
+    if ($isReadOnly) {
+        Set-StatusRow -Key 'Task' -Text (Get-UiText 'TaskReadOnlyMode') -Level $levels.Task
+        $ui.BtnAutoTask.Text = Get-UiText 'AutoTaskReadOnlyBtn'
+        $ui.BtnAutoTask.Enabled = $false
+        $ui.BtnReboot.Enabled = $false
+        $ui.CmbAutoRun.Enabled = $false
+        $ui.BtnApplyAR.Enabled = $false
+    } elseif ($isTuring) {
+        $ui.BtnReboot.Enabled = (-not $busy)
+        $ui.CmbAutoRun.Enabled = (-not $busy)
+        $ui.BtnApplyAR.Enabled = (-not $busy)
         if ($Snap.AutoTaskInstalled) {
             Set-StatusRow -Key 'Task' -Text (Get-UiText 'TaskTuringInstalledWarn') -Level $levels.Task
             $ui.BtnAutoTask.Text = Get-UiText 'AutoTaskOn'
@@ -898,7 +933,23 @@ function Render-GpuUlSnapshot {
             $ui.BtnAutoTask.Text = Get-UiText 'AutoTaskNotNeededBtn'
             $ui.BtnAutoTask.Enabled = $false
         }
+    } elseif ($isAmpere) {
+        $ui.BtnReboot.Enabled = (-not $busy)
+        $ui.CmbAutoRun.Enabled = (-not $busy)
+        $ui.BtnApplyAR.Enabled = (-not $busy)
+        if ($Snap.AutoTaskInstalled) {
+            Set-StatusRow -Key 'Task' -Text (Get-UiText 'TaskAmpereInstalledWarn') -Level $levels.Task
+            $ui.BtnAutoTask.Text = Get-UiText 'AutoTaskOn'
+            $ui.BtnAutoTask.Enabled = (-not $busy)
+        } else {
+            Set-StatusRow -Key 'Task' -Text (Get-UiText 'TaskAmpereNotNeeded') -Level $levels.Task
+            $ui.BtnAutoTask.Text = Get-UiText 'AutoTaskNotNeededAmpereBtn'
+            $ui.BtnAutoTask.Enabled = $false
+        }
     } else {
+        $ui.BtnReboot.Enabled = (-not $busy)
+        $ui.CmbAutoRun.Enabled = (-not $busy)
+        $ui.BtnApplyAR.Enabled = (-not $busy)
         $taskTxt = if ($Snap.AutoTaskInstalled) { Get-UiText 'InstalledReady' } else { Get-UiText 'NotInstalled' }
         Set-StatusRow -Key 'Task' -Text $taskTxt -Level $levels.Task
         $ui.BtnAutoTask.Text = if ($Snap.AutoTaskInstalled) { Get-UiText 'AutoTaskOn' } else { Get-UiText 'AutoTaskOff' }
@@ -913,10 +964,11 @@ function Render-GpuUlSnapshot {
     $ui.Tip.SetToolTip($ui.LblBadge, $planTitle)
 
     switch ($Plan.Stage) {
-        'AlreadyUnlocked' { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(22, 163, 74) }
-        'UnlockNow'       { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(217, 119, 6) }
-        'RebootToUnlock'  { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235) }
-        default           { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(71, 85, 105) }
+        'AlreadyUnlocked'  { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(22, 163, 74) }
+        'UnlockNow'        { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(217, 119, 6) }
+        'RebootToUnlock'   { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235) }
+        'ReadOnlyScanOnly' { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(71, 85, 105) }
+        default            { $ui.LblBadge.BackColor = [System.Drawing.Color]::FromArgb(71, 85, 105) }
     }
 
     if ($Snap.AutoRunSeconds -eq 3) { $ui.CmbAutoRun.SelectedIndex = 1 }
@@ -973,9 +1025,17 @@ function Set-UiButtonsEnabled {
     foreach ($b in @($ui.BtnSmart, $ui.BtnReboot, $ui.BtnUpgrade, $ui.BtnVerify, $ui.BtnWizard, $ui.BtnPartGuide, $ui.BtnAutoTask, $ui.BtnShortcut, $ui.BtnApplyAR, $ui.BtnScan)) {
         $b.Enabled = $Enabled
     }
+    $ui.CmbAutoRun.Enabled = $Enabled
     $ui.BtnRefresh.Enabled = ($Enabled -and $null -eq $script:BgJob)
-    if ($Enabled -and (Test-SnapshotTuring) -and (-not $script:LastSnapshot.AutoTaskInstalled)) {
-        $ui.BtnAutoTask.Enabled = $false
+    if ($Enabled) {
+        if (Test-SnapshotReadOnly) {
+            $ui.BtnReboot.Enabled = $false
+            $ui.BtnAutoTask.Enabled = $false
+            $ui.CmbAutoRun.Enabled = $false
+            $ui.BtnApplyAR.Enabled = $false
+        } elseif (((Test-SnapshotTuring) -or (Test-SnapshotAmpere)) -and (-not $script:LastSnapshot.AutoTaskInstalled)) {
+            $ui.BtnAutoTask.Enabled = $false
+        }
     }
     $ui.BtnStop.Enabled = ((-not $Enabled) -and $null -ne $script:ActiveRunner)
 }
@@ -1204,18 +1264,19 @@ function Show-SetupWizardDialog {
     $dlg.AutoScaleMode = 'Dpi'
     $dlg.Font = $script:Fonts.Base
     $dlg.Text = Get-UiText 'WizardTitle'
-    $dlg.ClientSize = New-Object System.Drawing.Size(540, 320)
+    $dlg.ClientSize = New-Object System.Drawing.Size(540, 358)
     $dlg.StartPosition = 'CenterParent'
     $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false
     $dlg.MinimizeBox = $false
 
     $fields = @(
-        @{ Key = 'Work';  Label = (Get-UiText 'WizardWork');  Val = $(if ($curCfg.workRoot) { $curCfg.workRoot } else { $disc.SuggestedWorkRoot }) },
-        @{ Key = 'Drive'; Label = (Get-UiText 'WizardDrive'); Val = $(if ($curCfg.targetDrive) { $curCfg.targetDrive } elseif ($disc.Fat32Candidates.Count -gt 0) { $disc.Fat32Candidates[0].DriveLetter } else { 'Z:' }) },
-        @{ Key = 'DevId'; Label = (Get-UiText 'WizardDevId'); Val = $(if ($curCfg.targetDeviceId) { $curCfg.targetDeviceId } else { $disc.DeviceId }) },
-        @{ Key = 'ExpSm'; Label = (Get-UiText 'WizardExpSm'); Val = [string]$curCfg.expectedUnlockedSMs },
-        @{ Key = 'Hint';  Label = (Get-UiText 'WizardHint');  Val = $(if ($curCfg.bootNextMatchHint) { $curCfg.bootNextMatchHint } else { 'NVUNLOCK' }) }
+        @{ Key = 'Work';   Label = (Get-UiText 'WizardWork');   Val = $(if ($curCfg.workRoot) { $curCfg.workRoot } else { $disc.SuggestedWorkRoot }) },
+        @{ Key = 'Drive';  Label = (Get-UiText 'WizardDrive');  Val = $(if ($curCfg.targetDrive) { $curCfg.targetDrive } elseif ($disc.Fat32Candidates.Count -gt 0) { $disc.Fat32Candidates[0].DriveLetter } else { 'Z:' }) },
+        @{ Key = 'DevId';  Label = (Get-UiText 'WizardDevId');  Val = $(if ($curCfg.targetDeviceId) { $curCfg.targetDeviceId } else { $disc.DeviceId }) },
+        @{ Key = 'ExpSm';  Label = (Get-UiText 'WizardExpSm');  Val = [string]$curCfg.expectedUnlockedSMs },
+        @{ Key = 'Hint';   Label = (Get-UiText 'WizardHint');   Val = $(if ($curCfg.bootNextMatchHint) { $curCfg.bootNextMatchHint } else { 'NVUNLOCK' }) },
+        @{ Key = 'PinTag'; Label = (Get-UiText 'WizardPinTag'); Val = [string]$curCfg.pinnedTag }
     )
 
     $boxes = @{}
@@ -1236,7 +1297,7 @@ function Show-SetupWizardDialog {
     }
 
     $lblFat = New-Object System.Windows.Forms.Label
-    $lblFat.Location = New-Object System.Drawing.Point(16, 212)
+    $lblFat.Location = New-Object System.Drawing.Point(16, 250)
     $lblFat.Size = New-Object System.Drawing.Size(504, 42)
     $lblFat.ForeColor = if ($disc.Fat32Candidates.Count -gt 0) { [System.Drawing.Color]::FromArgb(22, 101, 52) } else { [System.Drawing.Color]::FromArgb(180, 83, 9) }
     if ($disc.Fat32Candidates.Count -gt 0) {
@@ -1249,14 +1310,14 @@ function Show-SetupWizardDialog {
 
     $btnOk = New-Object System.Windows.Forms.Button
     $btnOk.Text = Get-UiText 'WizardSave'
-    $btnOk.Location = New-Object System.Drawing.Point(270, 268)
+    $btnOk.Location = New-Object System.Drawing.Point(270, 306)
     $btnOk.Size = New-Object System.Drawing.Size(155, 34)
     $btnOk.DialogResult = 'OK'
     $dlg.Controls.Add($btnOk)
 
     $btnCan = New-Object System.Windows.Forms.Button
     $btnCan.Text = Get-UiText 'WizardCancel'
-    $btnCan.Location = New-Object System.Drawing.Point(435, 268)
+    $btnCan.Location = New-Object System.Drawing.Point(435, 306)
     $btnCan.Size = New-Object System.Drawing.Size(85, 34)
     $btnCan.DialogResult = 'Cancel'
     $dlg.Controls.Add($btnCan)
@@ -1267,12 +1328,13 @@ function Show-SetupWizardDialog {
         $savePath = if ($ConfigPath) { $ConfigPath } else { Join-Path $RepoRoot 'config.local.json' }
         $expInt = 0
         [void][int]::TryParse($boxes['ExpSm'].Text.Trim(), [ref]$expInt)
+        $curGa102 = if ($curCfg.PSObject.Properties.Match('ga102Payload').Count -gt 0 -and $curCfg.ga102Payload) { [string]$curCfg.ga102Payload } else { 'default' }
         $newObj = New-GpuUlConfigObject `
             -WorkRoot $boxes['Work'].Text.Trim() `
             -TargetDrive $boxes['Drive'].Text.Trim() `
             -Family $curCfg.family `
             -ReleaseChannel $curCfg.releaseChannel `
-            -PinnedTag $curCfg.pinnedTag `
+            -PinnedTag $boxes['PinTag'].Text.Trim() `
             -TargetDeviceId $boxes['DevId'].Text.Trim() `
             -TargetGpcs @($curCfg.targetGpcs) `
             -ExpectedUnlockedSMs $expInt `
@@ -1282,7 +1344,8 @@ function Show-SetupWizardDialog {
             -DisableQuadro ([bool]$curCfg.disableQuadro) `
             -FixBlankStartMenu ([bool]$curCfg.fixBlankStartMenu) `
             -BootNextMatchHint $boxes['Hint'].Text.Trim() `
-            -AutoTaskDelaySeconds ([int]$curCfg.autoTaskDelaySeconds)
+            -AutoTaskDelaySeconds ([int]$curCfg.autoTaskDelaySeconds) `
+            -Ga102Payload $curGa102
         [void](Save-GpuUlLocalConfig -Path $savePath -ConfigObject $newObj)
         $script:GuiCfg = Get-GpuUlConfig -RepoRoot $RepoRoot -ConfigPath $ConfigPath
         Append-GuiLog "[wizard] Saved local config: $savePath"
@@ -1297,6 +1360,7 @@ function Show-SetupWizardDialog {
 
 function Get-RebootPromptKey {
     if (Test-SnapshotTuring) { return 'ConfirmRebootTuring' }
+    if (Test-SnapshotAmpere) { return 'ConfirmRebootAmpere' }
     return 'ConfirmReboot'
 }
 
@@ -1334,9 +1398,15 @@ $ui.BtnExportLog.Add_Click({
 })
 $ui.BtnWizard.Add_Click({ Show-SetupWizardDialog })
 $ui.BtnPartGuide.Add_Click({ Start-GuiCliProcess -CliArguments 'partition-guide' })
-$ui.BtnUpgrade.Add_Click({ Start-GuiCliProcess -CliArguments 'upgrade' })
+$ui.BtnUpgrade.Add_Click({
+    if (Test-SnapshotReadOnly) {
+        Start-GuiCliProcess -CliArguments 'sync'
+    } else {
+        Start-GuiCliProcess -CliArguments 'upgrade'
+    }
+})
 $ui.BtnVerify.Add_Click({ Start-GuiCliProcess -CliArguments 'verify' })
-$ui.BtnScan.Add_Click({ Start-GuiCliProcess -CliArguments 'scan' -RequireElevation })
+$ui.BtnScan.Add_Click({ Start-GuiCliProcess -CliArguments 'scan -AutoSync' -RequireElevation })
 
 $ui.BtnStop.Add_Click({
     if ($null -ne $script:ActiveRunner) {
@@ -1389,11 +1459,12 @@ $ui.BtnSmart.Add_Click({
         return
     }
     switch ($script:LastPlan.Stage) {
-        'InitConfig'      { Show-SetupWizardDialog }
-        'SyncAndDeploy'   { Start-GuiCliProcess -CliArguments 'upgrade' }
-        'UnlockNow'       { Start-GuiCliProcess -CliArguments 'unlock' -RequireElevation }
-        'AlreadyUnlocked' { Start-GuiCliProcess -CliArguments 'verify' }
-        'RebootToUnlock'  {
+        'ReadOnlyScanOnly' { Start-GuiCliProcess -CliArguments 'scan -AutoSync' -RequireElevation }
+        'InitConfig'       { Show-SetupWizardDialog }
+        'SyncAndDeploy'    { Start-GuiCliProcess -CliArguments 'upgrade' }
+        'UnlockNow'        { Start-GuiCliProcess -CliArguments 'unlock' -RequireElevation }
+        'AlreadyUnlocked'  { Start-GuiCliProcess -CliArguments 'verify' }
+        'RebootToUnlock'   {
             $ans = [System.Windows.Forms.MessageBox]::Show((Get-UiText (Get-RebootPromptKey)), 'GPU-UL', 'YesNo', 'Warning')
             if ($ans -eq 'Yes') {
                 Start-GuiCliProcess -CliArguments 'oneclick -RebootUnlock' -RequireElevation
@@ -1427,9 +1498,10 @@ Apply-GpuUlTheme
 if ($SmokeTest) {
     $mockSnap = [pscustomobject]@{
         ConfigPresent = $true; WorkRoot = 'E:\work'; TargetDrive = 'Z:'; ExpectedUnlockedSMs = 78
-        AutoRunSeconds = 3; IsTuringGpu = $false; ActiveRelease = 'v2.3.0-rc7'; SsdiagName = 'ssdiag-x86_64-windows-0.9.14.exe'
+        AutoRunSeconds = 3; IsTuringGpu = $false; IsAmpereGpu = $false; IsReadOnlyGpu = $false
+        ActiveRelease = 'v2.3.0-rc8'; SsdiagName = 'ssdiag-x86_64-windows-0.9.16.exe'
         TargetEfiExists = $true; TargetEfiSigner = 'CN=NVUU-SB-TEST'; TargetEfiSha256 = '0123456789abcdef'
-        LoaderLogExists = $true; LoaderLogPassed = $true; LoaderLogSummary = 'PASS (v2.3.0-rc7)'
+        LoaderLogExists = $true; LoaderLogPassed = $true; LoaderLogSummary = 'PASS (v2.3.0-rc8)'
         AutoTaskInstalled = $true; LiveGpuName = 'NVIDIA GeForce RTX 4080'; LiveDriverVersion = '621.47'
         LiveCudaSMs = 78; LiveCudaCores = 9984
     }
@@ -1488,9 +1560,10 @@ if ($SmokeTest) {
 
     $turingSnap = [pscustomobject]@{
         ConfigPresent = $true; WorkRoot = 'E:\work'; TargetDrive = 'Z:'; ExpectedUnlockedSMs = 0
-        AutoRunSeconds = 0; IsTuringGpu = $true; ActiveRelease = 'v2.3.0-rc7'; SsdiagName = 'ssdiag-0.9.14.exe'
+        AutoRunSeconds = 0; IsTuringGpu = $true; IsAmpereGpu = $false; IsReadOnlyGpu = $false
+        ActiveRelease = 'v2.3.0-rc8'; SsdiagName = 'ssdiag-x86_64-windows-0.9.16.exe'
         TargetEfiExists = $true; TargetEfiSigner = 'CN=TEST'; TargetEfiSha256 = '0123456789abcdef'
-        LoaderLogExists = $true; LoaderLogPassed = $true; LoaderLogSummary = 'PASS (v2.3.0-rc7, Turing)'
+        LoaderLogExists = $true; LoaderLogPassed = $true; LoaderLogSummary = 'PASS (v2.3.0-rc8, Turing)'
         AutoTaskInstalled = $false; LiveGpuName = 'NVIDIA GeForce RTX 2080'; LiveDriverVersion = '560.94'
         LiveCudaSMs = 48; LiveCudaCores = 3072
     }
@@ -1500,6 +1573,23 @@ if ($SmokeTest) {
     Render-GpuUlSnapshot -Snap $turingSnap -Plan $turingPlan
     $turingBtnDisabled = (-not $ui.BtnAutoTask.Enabled)
     $turingDotColor = $ui.LblDots['Task'].ForeColor
+
+    $pascalSnap = [pscustomobject]@{
+        ConfigPresent = $true; WorkRoot = 'E:\work'; TargetDrive = ''; ExpectedUnlockedSMs = 0
+        AutoRunSeconds = 0; IsTuringGpu = $false; IsAmpereGpu = $false; IsReadOnlyGpu = $true
+        ActiveRelease = 'v2.3.0-rc8'; SsdiagName = 'ssdiag-x86_64-windows-0.9.16.exe'
+        TargetEfiExists = $false; TargetEfiSigner = ''; TargetEfiSha256 = ''
+        LoaderLogExists = $false; LoaderLogPassed = $false; LoaderLogSummary = ''
+        AutoTaskInstalled = $false; LiveGpuName = 'NVIDIA GeForce GTX 1080 Ti'; LiveDriverVersion = '560.94'
+        LiveCudaSMs = 28; LiveCudaCores = 3584
+    }
+    $pascalPlan = Resolve-OneClickPlan -Snapshot $pascalSnap
+    $script:LastSnapshot = $pascalSnap
+    $script:LastPlan = $pascalPlan
+    Render-GpuUlSnapshot -Snap $pascalSnap -Plan $pascalPlan
+    $pascalRebootDisabled = (-not $ui.BtnReboot.Enabled)
+    $pascalTaskDisabled = (-not $ui.BtnAutoTask.Enabled)
+    $pascalAutoRunDisabled = (-not $ui.CmbAutoRun.Enabled -and -not $ui.BtnApplyAR.Enabled)
 
     if ($SnapshotDir) {
         New-Item -ItemType Directory -Force -Path $SnapshotDir | Out-Null
@@ -1543,7 +1633,10 @@ if ($SmokeTest) {
     if (-not $turingBtnDisabled -or $turingPlan.Stage -ne 'AlreadyUnlocked' -or $turingDotColor.ToArgb() -ne $script:Palette.Ok.ToArgb()) {
         throw "GUI Turing smoke check failed: Stage=$($turingPlan.Stage) BtnAutoTaskDisabled=$turingBtnDisabled"
     }
-    Write-Output "[PASS] GPU-UL WinForms GUI smoke test passed (EN & ZH, dark & light painters, color log, Turing awareness)"
+    if ($pascalPlan.Stage -ne 'ReadOnlyScanOnly' -or -not $pascalRebootDisabled -or -not $pascalTaskDisabled -or -not $pascalAutoRunDisabled) {
+        throw "GUI Pascal ReadOnlyScanOnly smoke check failed: Stage=$($pascalPlan.Stage) BtnRebootDisabled=$pascalRebootDisabled BtnAutoTaskDisabled=$pascalTaskDisabled AutoRunDisabled=$pascalAutoRunDisabled"
+    }
+    Write-Output "[PASS] GPU-UL WinForms GUI smoke test passed (EN & ZH, dark & light painters, color log, Turing & Pascal ReadOnly awareness)"
     exit 0
 }
 

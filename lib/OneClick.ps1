@@ -81,11 +81,17 @@ function New-GpuUlConfigObject {
         [bool]$DisableQuadro = $false,
         [bool]$FixBlankStartMenu = $true,
         [string]$BootNextMatchHint = 'NVUNLOCK',
-        [int]$AutoTaskDelaySeconds = 8
+        [int]$AutoTaskDelaySeconds = 8,
+        [string]$Ga102Payload = 'default'
     )
 
     if ($AutoRunSeconds -lt 0 -or $AutoRunSeconds -gt 30) {
         throw "AutoRunSeconds must be between 0 and 30 (got $AutoRunSeconds)."
+    }
+
+    $effGa102 = if ($Ga102Payload) { $Ga102Payload.Trim().ToLowerInvariant() } else { 'default' }
+    if ($effGa102 -notin @('default', 'aon-all')) {
+        throw "Ga102Payload must be 'default' or 'aon-all' (got '$Ga102Payload')."
     }
 
     return [ordered]@{
@@ -105,6 +111,7 @@ function New-GpuUlConfigObject {
         fixBlankStartMenu    = $FixBlankStartMenu
         bootNextMatchHint    = $BootNextMatchHint
         autoTaskDelaySeconds = $AutoTaskDelaySeconds
+        ga102Payload         = $effGa102
     }
 }
 
@@ -177,7 +184,18 @@ function Get-GpuUlLiveSnapshot {
                 $loaderLogVersion = [string]$audit.Version
                 $loaderLogFamily = [string]$audit.Family
                 if ($audit.Passed) {
-                    $loaderLogSummary = if ($audit.IsTuring) { "PASS ($($audit.Version), Turing)" } else { "PASS ($($audit.Version))" }
+                    $isTu11xLog = ($audit.Family -eq 'tu11x') -or ($audit.PSObject.Properties.Match('IsTu11x').Count -gt 0 -and [bool]$audit.IsTu11x)
+                    $isTuringLog = ($audit.Family -eq 'turing') -or ($audit.PSObject.Properties.Match('IsTuring').Count -gt 0 -and [bool]$audit.IsTuring)
+                    $isAmpereLog = ($audit.Family -eq 'ga102') -or ($audit.PSObject.Properties.Match('IsAmpere').Count -gt 0 -and [bool]$audit.IsAmpere)
+                    if ($isTu11xLog) {
+                        $loaderLogSummary = "PASS ($($audit.Version), TU11x)"
+                    } elseif ($isTuringLog) {
+                        $loaderLogSummary = "PASS ($($audit.Version), Turing)"
+                    } elseif ($isAmpereLog) {
+                        $loaderLogSummary = "PASS ($($audit.Version), Ampere)"
+                    } else {
+                        $loaderLogSummary = "PASS ($($audit.Version))"
+                    }
                 } else {
                     $loaderLogSummary = "STALE/FAIL ($($audit.FailureReasons[0]))"
                 }
@@ -218,7 +236,22 @@ function Get-GpuUlLiveSnapshot {
         } catch {}
     }
 
-    $isTuringGpu = ($loaderLogFamily -eq 'turing') -or (Test-NvidiaTuringGpu -DeviceId ([string]$cfg.targetDeviceId) -GpuName $liveGpuName -ComputeMajor $liveComputeMajor -ComputeMinor $liveComputeMinor)
+    $famHintDie = ''
+    $famHintFamily = ''
+    switch ($loaderLogFamily) {
+        'ad102'  { $famHintDie = 'AD102'; $famHintFamily = 'ad10x' }
+        'ga102'  { $famHintDie = 'GA102'; $famHintFamily = 'ga10x' }
+        'tu11x'  { $famHintFamily = 'tu11x' }
+        'turing' { $famHintFamily = 'tu10x' }
+    }
+    $gpuClass = Get-NvidiaGpuFamilyClass `
+        -DeviceId ([string]$cfg.targetDeviceId) `
+        -GpuName $liveGpuName `
+        -ComputeMajor $liveComputeMajor `
+        -ComputeMinor $liveComputeMinor
+    if ($gpuClass.FamilyClass -eq 'unknown' -and ($famHintDie -or $famHintFamily)) {
+        $gpuClass = Get-NvidiaGpuFamilyClass -DieName $famHintDie -GpuFamily $famHintFamily
+    }
 
     return [pscustomobject]@{
         ConfigPath          = $effConfigPath
@@ -230,7 +263,13 @@ function Get-GpuUlLiveSnapshot {
         ExpectedUnlockedSMs = [int]$cfg.expectedUnlockedSMs
         AutoRunSeconds      = [int]$cfg.autoRunSeconds
         IsAdmin             = (Test-IsAdministrator)
-        IsTuringGpu         = [bool]$isTuringGpu
+        GpuFamilyClass      = [string]$gpuClass.FamilyClass
+        IsTuringGpu         = [bool]$gpuClass.IsTuring
+        IsAmpereGpu         = [bool]$gpuClass.IsAmpere
+        IsAdaGpu            = [bool]$gpuClass.IsAda
+        IsPascalGpu         = [bool]$gpuClass.IsPascal
+        IsReadOnlyGpu       = [bool]$gpuClass.IsReadOnly
+        NeedsOsOvr          = [bool]$gpuClass.NeedsOsOvr
         SecureBoot          = $sb
         ActiveRelease       = $activeRelease
         SsdiagName          = $ssdiagName
@@ -270,6 +309,23 @@ function Resolve-OneClickPlan {
     )
 
     $i18n = (Get-GpuUlI18nCatalog).stages
+    $isReadOnly = [bool]($Snapshot.PSObject.Properties.Match('IsReadOnlyGpu').Count -gt 0 -and $Snapshot.IsReadOnlyGpu)
+    $isTuring = [bool]($Snapshot.PSObject.Properties.Match('IsTuringGpu').Count -gt 0 -and $Snapshot.IsTuringGpu)
+    $isAmpere = [bool]($Snapshot.PSObject.Properties.Match('IsAmpereGpu').Count -gt 0 -and $Snapshot.IsAmpereGpu)
+
+    if ($isReadOnly) {
+        $s = $i18n.ReadOnlyScanOnly
+        return [pscustomobject]@{
+            Stage         = 'ReadOnlyScanOnly'
+            TitleEn       = $s.TitleEn
+            TitleZh       = $s.TitleZh
+            DetailEn      = $s.DetailEn
+            DetailZh      = $s.DetailZh
+            ButtonEn      = $s.ButtonEn
+            ButtonZh      = $s.ButtonZh
+            RequiresAdmin = $true
+        }
+    }
 
     if (-not $Snapshot.ConfigPresent -or -not $Snapshot.TargetDrive) {
         $s = $i18n.InitConfig
@@ -299,19 +355,31 @@ function Resolve-OneClickPlan {
         }
     }
 
-    $isTuring = [bool]($Snapshot.PSObject.Properties.Match('IsTuringGpu').Count -gt 0 -and $Snapshot.IsTuringGpu)
+    $uefiOnlyUnlock = ($isTuring -or $isAmpere)
 
     if ($Snapshot.LoaderLogPassed) {
-        if ($isTuring -or ($Snapshot.ExpectedUnlockedSMs -gt 0 -and $Snapshot.LiveCudaSMs -ge $Snapshot.ExpectedUnlockedSMs)) {
+        if ($uefiOnlyUnlock -or ($Snapshot.ExpectedUnlockedSMs -gt 0 -and $Snapshot.LiveCudaSMs -ge $Snapshot.ExpectedUnlockedSMs)) {
             $s = $i18n.AlreadyUnlocked
-            $titleEn = if ($Snapshot.LiveCudaSMs -gt 0) { ($s.TitleEnFmt -f $Snapshot.LiveCudaSMs, $Snapshot.LiveCudaCores) } else { $s.TitleEnNoCuda }
-            $titleZh = if ($Snapshot.LiveCudaSMs -gt 0) { ($s.TitleZhFmt -f $Snapshot.LiveCudaSMs, $Snapshot.LiveCudaCores) } else { $s.TitleZhNoCuda }
+            $noCudaEn = if ($isAmpere -and $s.PSObject.Properties.Match('TitleEnNoCudaAmpere').Count -gt 0) { $s.TitleEnNoCudaAmpere } else { $s.TitleEnNoCuda }
+            $noCudaZh = if ($isAmpere -and $s.PSObject.Properties.Match('TitleZhNoCudaAmpere').Count -gt 0) { $s.TitleZhNoCudaAmpere } else { $s.TitleZhNoCuda }
+            $titleEn = if ($Snapshot.LiveCudaSMs -gt 0) { ($s.TitleEnFmt -f $Snapshot.LiveCudaSMs, $Snapshot.LiveCudaCores) } else { $noCudaEn }
+            $titleZh = if ($Snapshot.LiveCudaSMs -gt 0) { ($s.TitleZhFmt -f $Snapshot.LiveCudaSMs, $Snapshot.LiveCudaCores) } else { $noCudaZh }
+            $detEn = if ($uefiOnlyUnlock) {
+                if ($s.PSObject.Properties.Match('DetailEnUefiDone').Count -gt 0) { $s.DetailEnUefiDone } else { $s.DetailEnTuring }
+            } else {
+                $s.DetailEn
+            }
+            $detZh = if ($uefiOnlyUnlock) {
+                if ($s.PSObject.Properties.Match('DetailZhUefiDone').Count -gt 0) { $s.DetailZhUefiDone } else { $s.DetailZhTuring }
+            } else {
+                $s.DetailZh
+            }
             return [pscustomobject]@{
                 Stage         = 'AlreadyUnlocked'
                 TitleEn       = $titleEn
                 TitleZh       = $titleZh
-                DetailEn      = $(if ($isTuring) { $s.DetailEnTuring } else { $s.DetailEn })
-                DetailZh      = $(if ($isTuring) { $s.DetailZhTuring } else { $s.DetailZh })
+                DetailEn      = $detEn
+                DetailZh      = $detZh
                 ButtonEn      = $s.ButtonEn
                 ButtonZh      = $s.ButtonZh
                 RequiresAdmin = $false
@@ -332,12 +400,22 @@ function Resolve-OneClickPlan {
     }
 
     $s = $i18n.RebootToUnlock
+    $rebDetEn = if ($uefiOnlyUnlock) {
+        if ($s.PSObject.Properties.Match('DetailEnNoAutoTask').Count -gt 0) { $s.DetailEnNoAutoTask } else { $s.DetailEnTuring }
+    } else {
+        $s.DetailEn
+    }
+    $rebDetZh = if ($uefiOnlyUnlock) {
+        if ($s.PSObject.Properties.Match('DetailZhNoAutoTask').Count -gt 0) { $s.DetailZhNoAutoTask } else { $s.DetailZhTuring }
+    } else {
+        $s.DetailZh
+    }
     return [pscustomobject]@{
         Stage         = 'RebootToUnlock'
         TitleEn       = $s.TitleEn
         TitleZh       = $s.TitleZh
-        DetailEn      = $(if ($isTuring) { $s.DetailEnTuring } else { $s.DetailEn })
-        DetailZh      = $(if ($isTuring) { $s.DetailZhTuring } else { $s.DetailZh })
+        DetailEn      = $rebDetEn
+        DetailZh      = $rebDetZh
         ButtonEn      = $s.ButtonEn
         ButtonZh      = $s.ButtonZh
         RequiresAdmin = $true

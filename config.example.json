@@ -2,6 +2,7 @@
   "workRoot": "E:\\nv-uefi-unlocker",
   "targetDrive": "Z:",
   "family": "localhost",
+  "ga102Payload": "default",
   "releaseChannel": "prerelease",
   "pinnedTag": "",
   "targetDeviceId": "",

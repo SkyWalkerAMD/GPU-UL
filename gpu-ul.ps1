@@ -35,8 +35,11 @@ param(
     [string]$CertSubject = '',
     [string]$CertThumbprint = '',
     [int]$AutoRunSeconds = -1,
+    [ValidateSet('', 'default', 'aon-all')]
+    [string]$Ga102Payload = '',
     [switch]$DisableQuadro,
     [switch]$ForceDownload,
+    [switch]$AutoSync,
     [switch]$SkipLoaderAudit,
     [switch]$AutoTask,
     [switch]$FixStartMenu,
@@ -86,6 +89,7 @@ $effExpectedSMs = if ($ExpectedSMs -gt 0) { $ExpectedSMs } else { [int]$cfg.expe
 $effCertSubject = if ($CertSubject) { $CertSubject } else { $cfg.certSubject }
 $effCertThumb = if ($CertThumbprint) { $CertThumbprint } else { $cfg.certThumbprint }
 $effAutoRun = if ($AutoRunSeconds -ge 0) { $AutoRunSeconds } else { [int]$cfg.autoRunSeconds }
+$effGa102Payload = if ($Ga102Payload) { $Ga102Payload } elseif ($cfg.PSObject.Properties.Match('ga102Payload').Count -gt 0 -and $cfg.ga102Payload) { [string]$cfg.ga102Payload } else { 'default' }
 $effDisableQuadro = $DisableQuadro.IsPresent -or [bool]$cfg.disableQuadro
 $effFixStart = $FixStartMenu.IsPresent -or [bool]$cfg.fixBlankStartMenu
 $effBootHint = if ($BootHint) { $BootHint } else { $cfg.bootNextMatchHint }
@@ -103,7 +107,7 @@ function Invoke-SyncStep {
 function Invoke-BuildStep {
     param([string]$ResolvedTag = '')
     $useTag = if ($ResolvedTag) { $ResolvedTag } else { $effTag }
-    return Build-StagedUsbRoot -WorkRoot $effWorkRoot -Tag $useTag -Family $effFamily -AutoRunSeconds $effAutoRun -DisableQuadro:$effDisableQuadro
+    return Build-StagedUsbRoot -WorkRoot $effWorkRoot -Tag $useTag -Family $effFamily -AutoRunSeconds $effAutoRun -DisableQuadro:$effDisableQuadro -Ga102Payload $effGa102Payload
 }
 
 function Invoke-SignStep {
@@ -153,10 +157,39 @@ function Invoke-AuditStep {
     Write-Host "  Boot time    : $bootTime"
     Write-Host "  Version      : $($res.Version) | Family: $($res.Family)"
     Write-Host "  Archived     : $(Join-Path $logDir $arcName)"
-    if ($res.IsTuring) {
+    if ($res.PSObject.Properties.Match('IsTu11x').Count -gt 0 -and $res.IsTu11x) {
+        Write-Host ("  Gates        : TU11X-GEN3 4-Gate + Fuse-Shadow + FLR = {0} CANARY={1}" -f $res.HandoffOk, $res.CanaryIntact)
+    } elseif ($res.IsTuring) {
         Write-Host ("  Gates        : FEAT(0x409650)={0} SS={1} CANARY={2} QUADRO={3} HANDOFF(tu10x)={4}" -f $res.FeatPlmOpen, $res.SelectorsOk, $res.CanaryIntact, $res.QuadroActive, $res.HandoffOk)
+    } elseif ($res.PSObject.Properties.Match('IsAmpere').Count -gt 0 -and $res.IsAmpere) {
+        Write-Host ("  Gates        : FEAT={0} SS={1} CANARY={2} QUADRO={3} HANDOFF={4} AON42={5}" -f $res.FeatPlmOpen, $res.SelectorsOk, $res.CanaryIntact, $res.QuadroActive, $res.HandoffOk, $res.Ga102Aon42)
     } else {
         Write-Host ("  Gates        : FEAT={0} XVE={1} RECONF={2} MBOX={3} SS={4} CANARY={5} QUADRO={6} HANDOFF={7}" -f $res.FeatPlmOpen, $res.XvePlmOpen, $res.ReconfigPlm, $res.MailboxOk, $res.SelectorsOk, $res.CanaryIntact, $res.QuadroActive, $res.HandoffOk)
+    }
+    $optArms = @()
+    foreach ($armDef in @(
+        @('RebarStatus', 'REBAR'),
+        @('RebarRoute', 'REBAR_ROUTE'),
+        @('RebarCapStatus', 'REBAR_CAP'),
+        @('EccStatus', 'ECC'),
+        @('MsixStatus', 'MSIX'),
+        @('SriovStatus', 'SRIOV'),
+        @('DevidSwap', 'DEVID'),
+        @('AcpiWidenStatus', 'ACPI_WIDEN')
+    )) {
+        $propName = $armDef[0]
+        if ($res.PSObject.Properties.Match($propName).Count -gt 0) {
+            $val = [string]$res.($propName)
+            if ($val) {
+                $optArms += ("{0}={1}" -f $armDef[1], $val)
+            }
+        }
+    }
+    if ($optArms.Count -gt 0) {
+        Write-Host ("  Optional Arms: {0}" -f ($optArms -join ' | '))
+    }
+    if ($res.PSObject.Properties.Match('AlreadyUnlockedWarm').Count -gt 0 -and $res.AlreadyUnlockedWarm) {
+        Write-Host "  Warm Boot    : Already unlocked on warm re-entry"
     }
     if ($res.Passed) {
         Write-Host "  VERDICT      : PASS (all UEFI gates green)"
@@ -216,7 +249,17 @@ switch ($Command) {
     }
 
     'scan' {
-        $ss = Find-SsdiagExecutable -WorkRoot $effWorkRoot -Tag $effTag
+        try {
+            $ss = Find-SsdiagExecutable -WorkRoot $effWorkRoot -Tag $effTag
+        } catch {
+            if ($AutoSync) {
+                Write-Host "[scan] ssdiag not synced yet; running upstream sync first ..."
+                [void](Invoke-SyncStep)
+                $ss = Find-SsdiagExecutable -WorkRoot $effWorkRoot -Tag $effTag
+            } else {
+                throw
+            }
+        }
         if ($ss.ExpectedSha256) {
             [void](Assert-FileSha256 -Path $ss.Path -ExpectedSha256 $ss.ExpectedSha256)
         }
@@ -241,20 +284,48 @@ switch ($Command) {
         Write-Host "  GPU           : $($parsed.GpuName) ($($parsed.PciId) SUBSYS $($parsed.Subsys) BDF $($parsed.Bdf))"
         Write-Host "  Driver / VBIOS: $($parsed.Driver) | VBIOS $($parsed.Vbios)"
         Write-Host "  Platform      : SecureBoot=$($parsed.SecureBoot) HVCI=$($parsed.Hvci) SDEV=$($parsed.SdevTable)"
-        if ($parsed.ActiveSms -gt 0) {
+        $scanIsReadOnly = ($parsed.PSObject.Properties.Match('IsReadOnly').Count -gt 0 -and [bool]$parsed.IsReadOnly)
+        $scanIsAmpere = ($parsed.PSObject.Properties.Match('IsAmpere').Count -gt 0 -and [bool]$parsed.IsAmpere)
+        $scanFamClass = if ($parsed.PSObject.Properties.Match('FamilyClass').Count -gt 0 -and $parsed.FamilyClass) { [string]$parsed.FamilyClass } else { 'unknown' }
+        $scanGrComp = if ($parsed.PSObject.Properties.Match('GrUnitTpcComparison').Count -gt 0) { [string]$parsed.GrUnitTpcComparison } else { '' }
+        $scanGrExtra = if ($scanGrComp -and $scanGrComp -ne 'MATCH') { ", $scanGrComp" } else { '' }
+        $scanStatGpcBad = ($parsed.PSObject.Properties.Match('StatGpcBad').Count -gt 0 -and [bool]$parsed.StatGpcBad)
+
+        if ($scanIsReadOnly) {
+            Write-Host ("  Mode          : READ-ONLY DIAGNOSIS ({0}, no UEFI unlock track)" -f $scanFamClass)
+            if ($parsed.ActiveSms -gt 0) {
+                Write-Host ("  Current TPC/SM: {0}/{1} TPC = {2}/{3} SM (GR sum={4}{5})" -f $parsed.ActiveTpcs, $parsed.FullDieTpcs, $parsed.ActiveSms, $parsed.FullDieSms, $parsed.GrUnitTpcSum, $scanGrExtra)
+                Write-Host ("  Cuts          : [REC]={0} ({1}) | [OFF]={2} ({3}) | [DEF]={4}" -f $parsed.ReconfCuts.Count, (($parsed.ReconfCuts | ForEach-Object { $_.Name }) -join ','), $parsed.OffCuts.Count, (($parsed.OffCuts | ForEach-Object { $_.Name }) -join ','), $parsed.DefCuts.Count)
+            }
+            if ($parsed.Verdict) {
+                Write-Host ("  Verdict       : {0}" -f $parsed.Verdict)
+            }
+        } elseif ($parsed.ActiveSms -gt 0) {
             if ($parsed.IsTuring) {
                 Write-Host ("  Gates         : FEAT_PLM({0})={1} QUADRO={2} CANARY={3}" -f $parsed.FeatPlmAddress, $parsed.FeatPlmOpen, $parsed.QuadroActive, $parsed.CanaryIntact)
+                Write-Host ("  Current TPC/SM: {0}/{1} TPC = {2}/{3} SM (GR sum={4}{5})" -f $parsed.ActiveTpcs, $parsed.FullDieTpcs, $parsed.ActiveSms, $parsed.FullDieSms, $parsed.GrUnitTpcSum, $scanGrExtra)
+                Write-Host ("  Cuts          : [REC]={0} ({1}) | [OFF]={2} ({3}) | [DEF]={4}" -f $parsed.ReconfCuts.Count, (($parsed.ReconfCuts | ForEach-Object { $_.Name }) -join ','), $parsed.OffCuts.Count, (($parsed.OffCuts | ForEach-Object { $_.Name }) -join ','), $parsed.DefCuts.Count)
+                Write-Host ("  Turing Unlock : up to {0} SM ({1} CUDA cores, +{2} SM via tx.ini tpc_unlock = all-off)" -f $parsed.MaxUnlockSms, $parsed.MaxUnlockCuda, ($parsed.TuringOffTpcs * 2))
+                Write-Host ("  Verdict       : {0}" -f $parsed.Verdict)
+            } elseif ($scanIsAmpere) {
+                Write-Host ("  Gates         : FEAT_PLM={0} QUADRO={1} CANARY={2}" -f $parsed.FeatPlmOpen, $parsed.QuadroActive, $parsed.CanaryIntact)
+                Write-Host ("  Current TPC/SM: {0}/{1} TPC = {2}/{3} SM (GR sum={4}{5})" -f $parsed.ActiveTpcs, $parsed.FullDieTpcs, $parsed.ActiveSms, $parsed.FullDieSms, $parsed.GrUnitTpcSum, $scanGrExtra)
+                Write-Host ("  Cuts          : [REC]={0} ({1}) | [OFF]={2} ({3}) | [DEF]={4}" -f $parsed.ReconfCuts.Count, (($parsed.ReconfCuts | ForEach-Object { $_.Name }) -join ','), $parsed.OffCuts.Count, (($parsed.OffCuts | ForEach-Object { $_.Name }) -join ','), $parsed.DefCuts.Count)
+                $ampState = if ($parsed.FeatPlmOpen) { 'active' } else { 'available via UEFI boot' }
+                Write-Host ("  Ampere Unlock : UEFI FEAT/Quadro {0} ({1} SM; optional GA102 AON42 arms via tx.ini)" -f $ampState, $parsed.ActiveSms)
+                Write-Host ("  Verdict       : {0}" -f $parsed.Verdict)
             } else {
                 Write-Host ("  Gates         : FEAT_PLM={0} XVE_PLM={1} RECONFIG_PLM={2} QUADRO={3} CANARY={4}" -f $parsed.FeatPlmOpen, $parsed.XvePlmOpen, $parsed.ReconfigPlmOpen, $parsed.QuadroActive, $parsed.CanaryIntact)
-            }
-            Write-Host ("  Current TPC/SM: {0}/{1} TPC = {2}/{3} SM (GR sum={4})" -f $parsed.ActiveTpcs, $parsed.FullDieTpcs, $parsed.ActiveSms, $parsed.FullDieSms, $parsed.GrUnitTpcSum)
-            Write-Host ("  Cuts          : [REC]={0} ({1}) | [OFF]={2} ({3}) | [DEF]={4}" -f $parsed.ReconfCuts.Count, (($parsed.ReconfCuts | ForEach-Object { $_.Name }) -join ','), $parsed.OffCuts.Count, (($parsed.OffCuts | ForEach-Object { $_.Name }) -join ','), $parsed.DefCuts.Count)
-            if ($parsed.IsTuring) {
-                Write-Host ("  Turing Unlock : up to {0} SM ({1} CUDA cores, +{2} SM via tx.ini tpc_unlock = all-off)" -f $parsed.MaxUnlockSms, $parsed.MaxUnlockCuda, ($parsed.TuringOffTpcs * 2))
-            } else {
+                Write-Host ("  Current TPC/SM: {0}/{1} TPC = {2}/{3} SM (GR sum={4}{5})" -f $parsed.ActiveTpcs, $parsed.FullDieTpcs, $parsed.ActiveSms, $parsed.FullDieSms, $parsed.GrUnitTpcSum, $scanGrExtra)
+                Write-Host ("  Cuts          : [REC]={0} ({1}) | [OFF]={2} ({3}) | [DEF]={4}" -f $parsed.ReconfCuts.Count, (($parsed.ReconfCuts | ForEach-Object { $_.Name }) -join ','), $parsed.OffCuts.Count, (($parsed.OffCuts | ForEach-Object { $_.Name }) -join ','), $parsed.DefCuts.Count)
                 Write-Host ("  OVR Potential : up to {0} SM ({1} CUDA cores, +{2} SM)" -f $parsed.MaxOvrSms, $parsed.MaxOvrCuda, $parsed.RecoverableSms)
+                Write-Host ("  Verdict       : {0}" -f $parsed.Verdict)
             }
+        } elseif ($parsed.Verdict) {
             Write-Host ("  Verdict       : {0}" -f $parsed.Verdict)
+        }
+        if ($scanStatGpcBad) {
+            Write-Warning "STAT_GPC register reported unreadable/0xbadfxxxx in ssdiag output; check driver/power state or GSP-RM mode before attempting unlock."
         }
     }
 
@@ -340,10 +411,29 @@ switch ($Command) {
         Write-Utf8NoBom -Path $preLog -Content $preText
         $preParsed = Parse-SsdiagOutput -Text $preText
 
-        Write-Host ("      GPU=$($preParsed.GpuName) ($($preParsed.PciId)) | FEAT=$($preParsed.FeatPlmOpen) XVE=$($preParsed.XvePlmOpen) RECONFIG=$($preParsed.ReconfigPlmOpen)")
+        $preIsReadOnly = ($preParsed.PSObject.Properties.Match('IsReadOnly').Count -gt 0 -and [bool]$preParsed.IsReadOnly)
+        $preIsAmpere = ($preParsed.PSObject.Properties.Match('IsAmpere').Count -gt 0 -and [bool]$preParsed.IsAmpere)
+        $preFamClass = if ($preParsed.PSObject.Properties.Match('FamilyClass').Count -gt 0 -and $preParsed.FamilyClass) { [string]$preParsed.FamilyClass } else { 'unknown' }
+
+        if ($preIsReadOnly) {
+            Write-Host ("      GPU=$($preParsed.GpuName) ($($preParsed.PciId)) | Family=$preFamClass (READ-ONLY)")
+            Write-Host "[unlock] Read-only GPU detected ($preFamClass / $($preParsed.DieName)): out of nv-uefi-unlocker unlock scope. Exiting with zero GPU writes and zero boot lock."
+            exit 0
+        }
         if ($preParsed.IsTuring) {
+            Write-Host ("      GPU=$($preParsed.GpuName) ($($preParsed.PciId)) | FEAT=$($preParsed.FeatPlmOpen) QUADRO=$($preParsed.QuadroActive)")
             Write-Host "[unlock] Turing GPU detected ($($preParsed.DieName)): TPC/SM unlock completes directly in UEFI via tx.ini (tpc_unlock = all-off); OS-side Ada OVR race is not needed."
             exit 0
+        }
+        if ($preIsAmpere) {
+            Write-Host ("      GPU=$($preParsed.GpuName) ($($preParsed.PciId)) | FEAT=$($preParsed.FeatPlmOpen) QUADRO=$($preParsed.QuadroActive)")
+            Write-Host "[unlock] Ampere GPU detected ($($preParsed.DieName)): unlock completes directly in UEFI (no OS-side Ada OVR race is needed). Exiting cleanly with zero GPU writes."
+            exit 0
+        }
+
+        Write-Host ("      GPU=$($preParsed.GpuName) ($($preParsed.PciId)) | FEAT=$($preParsed.FeatPlmOpen) XVE=$($preParsed.XvePlmOpen) RECONFIG=$($preParsed.ReconfigPlmOpen)")
+        if ($preParsed.Driver -match 'EnableGpuFirmware\s*=\s*1|GSP firmware mode') {
+            Write-Warning "GSP-RM mode detected ($($preParsed.Driver)): ssdiag 0.9.16 uses '--sync-offset 0x1fa814' if Legacy 0x1fa818 sync times out."
         }
         if (-not $preParsed.ReconfigPlmOpen) {
             if ($AutoTask) {
@@ -498,7 +588,8 @@ switch ($Command) {
             -DisableQuadro $effDisableQuadro `
             -FixBlankStartMenu $effFixStart `
             -BootNextMatchHint $effBootHint `
-            -AutoTaskDelaySeconds $effTaskDelay
+            -AutoTaskDelaySeconds $effTaskDelay `
+            -Ga102Payload $effGa102Payload
 
         [void](Save-GpuUlLocalConfig -Path $savePath -ConfigObject $newObj)
         Write-Host "[setup] Saved local config: $savePath"
@@ -517,10 +608,13 @@ switch ($Command) {
         if ($RebootUnlock) {
             Assert-Administrator -ActionName 'one-click UEFI BootNext reboot unlock'
             $discQuick = Get-GpuUlSystemDiscovery -RepoRoot $RepoRoot
-            $isTuringHost = Test-NvidiaTuringGpu -DeviceId $(if ($effDeviceId) { $effDeviceId } else { $discQuick.DeviceId }) -GpuName $discQuick.GpuName
+            $cls = Get-NvidiaGpuFamilyClass -DeviceId $(if ($effDeviceId) { $effDeviceId } else { $discQuick.DeviceId }) -GpuName $discQuick.GpuName
+            if ($cls.IsReadOnly) {
+                throw "REFUSED: Detected $($cls.FamilyClass) GPU (read-only scan only in nv-uefi-unlocker; no UEFI unlock track). Zero NVRAM changes made."
+            }
             if (-not $SkipAutoTaskInstall) {
-                if ($isTuringHost) {
-                    Write-Host "[oneclick] Turing GPU detected: SM unlock completes in UEFI (tx.ini); skipping Ada OS-side AutoTask install."
+                if ($cls.IsTuring -or $cls.IsAmpere) {
+                    Write-Host "[oneclick] $($cls.FamilyClass) GPU detected: unlock completes in UEFI; skipping Ada OS-side GPU-UL-AutoUnlock task install."
                 } else {
                     $tStatus = Get-GpuUlAutoTaskStatus
                     if (-not $tStatus.Installed) {
@@ -556,6 +650,18 @@ switch ($Command) {
         Write-Host ""
 
         switch ($plan.Stage) {
+            'ReadOnlyScanOnly' {
+                Write-Host "[oneclick] Read-only GPU architecture detected; running elevated read-only scan (auto-syncing ssdiag if missing) ..."
+                $argsArr = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path, 'scan', '-AutoSync')
+                if ($ConfigPath) { $argsArr += @('-ConfigPath', $ConfigPath) }
+                if (Test-IsAdministrator) {
+                    & powershell.exe @argsArr
+                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                } else {
+                    $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $argsArr -Verb RunAs -PassThru -Wait
+                    if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+                }
+            }
             'InitConfig' {
                 Write-Host "[oneclick] Launching interactive setup wizard ..."
                 & $MyInvocation.MyCommand.Path setup -ConfigPath $ConfigPath

@@ -98,16 +98,26 @@ namespace GpuUl
 
         private static int CoresPerSm(int major, int minor)
         {
+            if (major == 5) return 128;
+            if (major == 6 && minor == 0) return 64;
+            if (major == 6) return 128;
             if (major == 7) return 64;
             if (major == 8 && minor == 0) return 64;
             if (major == 8 && minor >= 6) return 128;
-            if (major == 9) return 128;
+            if (major >= 9) return 128;
             return 128;
         }
 
         private static string BuildPtx(int major, int minor, int iterations)
         {
-            string ptxVer = (major > 8 || (major == 8 && minor >= 9)) ? "7.8" : "7.5";
+            string ptxVer;
+            if (major >= 12) ptxVer = "8.7";
+            else if (major >= 10) ptxVer = "8.6";
+            else if (major == 9) ptxVer = "8.0";
+            else if (major == 8 && minor >= 9) ptxVer = "7.8";
+            else if (major == 8) ptxVer = "7.5";
+            else if (major == 7) ptxVer = "7.0";
+            else ptxVer = "6.5";
             string target = string.Format("sm_{0}{1}", major, minor);
             int expectedInt = iterations * 3;
             float expectedFloat = iterations * 2.0f;

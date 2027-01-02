@@ -2,6 +2,23 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.8] - 2027-01-02
+
+### Fixed
+- **SemVer Release & `ssdiag` Asset Ordering + Fresh Manifests (`lib/ReleaseSync.ps1`)**: Replaced lexicographic tag/asset comparison with numeric SemVer `Compare-GpuUlVersionTag` (handling multi-digit pre-release suffixes and `ssdiag` versions such as `0.9.16`) and forced always-fresh `SHA256SUMS.*` manifest downloads before outer/inner SHA-256 verification.
+- **Scoped Fatal Patterns in `loader.log` Audit (`lib/Parsers.ps1`)**: Scoped fatal matching in `Test-LoaderLog` so benign `v2.3.0-rc8` advisory refusals (`ACPI-WIDEN: REFUSED`, `REBAR-ROUTE-AUTO: ... refused`, `REBAR-PLACE: REFUSED`, `ACPI-PATCH: INI-REFUSED`) never trigger false-negative failures while genuine `CONFIRM` timeouts, `STOP`, and fatal aborts still fail immediately.
+- **Full `v2.3.0-rc8` `tx.ini` User Directive Preservation (`lib/Media.ps1`)**: Upgraded `tx.ini` generation to strip only stale GPU-UL-managed keys while preserving every non-managed directive verbatim — including rc8 options (`rebar_route = auto|config`, `rebar_realloc = auto`, `acpi_widen`, `devid_swap`, `ecc`, `msix`, `rebar_cap`, `sriov`), bare keys without `=`, and repeatable multi-line keys.
+
+### Added
+- **4-Family `loader.log` Auditor (`lib/Parsers.ps1`)**: Extended `Test-LoaderLog` to auto-detect and audit `ad102` (Ada 3-gate), `ga102` (1-write default and 42-write AON golden), `tu10x`, and `tu11x` UEFI logs.
+- **Ampere GA102 42-Write AON Opt-In (`lib/Common.ps1`, `lib/ReleaseSync.ps1`, `lib/Media.ps1`, `gpu-ul.ps1`, `config.example.json`)**: Added `"ga102Payload": "default"` config key, `-Ga102Payload default|aon-all` CLI guard, and optional SHA-256-verified caching of `v67-ga102-aon42.bin` when shipped by upstream releases.
+- **`ReadOnlyScanOnly` Stage & Non-OVR Family Routing (`lib/Common.ps1`, `lib/OneClick.ps1`, `lib/i18n.json`, `gpu-ul.ps1`, `gpu-ul-gui.ps1`)**: Detects out-of-scope Pascal (`GP10x`), Hopper, and Blackwell GPUs and routes them to `ReadOnlyScanOnly` (never prompting to deploy UEFI unlock media, install Auto-Task, or reboot); routes non-OVR Turing/Ampere GPUs directly to `AlreadyUnlocked` after a passing UEFI boot.
+- **Setup Wizard `Pinned Release Tag` Field (`gpu-ul-gui.ps1`, `lib/i18n.json`)**: Added `Pinned Release Tag` to the visual Setup Wizard (leave blank to auto-track the latest upstream release).
+- **Check 17 Regression & Mutation Tests (`tests/Run-Tests.ps1`)**: Verifies SemVer tag/asset ordering (`Compare-GpuUlVersionTag`), 4-family `loader.log` auditing + rc8 non-fatal refusal immunity + mutation failure checks, full rc8 `tx.ini` preservation (bare/repeatable keys + stale managed key stripping), `-Ga102Payload` guard, and `ReadOnlyScanOnly` / non-OVR routing.
+
+### Changed
+- Updated [`README.md`](README.md), [`README.zh-CN.md`](README.zh-CN.md), [`docs/architecture.md`](docs/architecture.md), [`docs/ada-ovr-sm-unlock.md`](docs/ada-ovr-sm-unlock.md), and [`config.example.json`](config.example.json) for `v2.3.0-rc8` + `ssdiag 0.9.16` compatibility, including the `ssdiag 0.9.16` GSP-RM `--sync-offset 0x1fa814` advisory and post-`RACE-OK` S3/re-init caution.
+
 ## [0.2.7] - 2027-01-01
 
 ### Changed

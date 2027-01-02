@@ -81,7 +81,7 @@ namespace GpuUl
 
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
-            req.UserAgent = string.IsNullOrEmpty(userAgent) ? "GPU-UL/0.2.7 (PowerShell)" : userAgent;
+            req.UserAgent = string.IsNullOrEmpty(userAgent) ? "GPU-UL/0.2.8 (PowerShell)" : userAgent;
             req.AllowAutoRedirect = true;
             req.MaximumAutomaticRedirections = 10;
             req.Timeout = connectTimeoutMs;
@@ -177,7 +177,7 @@ function Get-UpstreamReleaseMetadata {
 
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $headers = @{
-        'User-Agent' = 'GPU-UL/0.2.7 (PowerShell)'
+        'User-Agent' = 'GPU-UL/0.2.8 (PowerShell)'
         'Accept'     = 'application/vnd.github+json'
     }
 
@@ -193,6 +193,7 @@ function Get-UpstreamReleaseMetadata {
 
     $url = "https://api.github.com/repos/$Repo/releases?per_page=15"
     $list = Invoke-RestMethod -Uri $url -Headers $headers -TimeoutSec 30
+    $bestRel = $null
     foreach ($rel in $list) {
         if ($rel.draft) { continue }
         # Skip single-purpose diagnostic prereleases that do not ship a full zip bundle
@@ -203,9 +204,13 @@ function Get-UpstreamReleaseMetadata {
                 break
             }
         }
-        if ($hasZip) {
-            return $rel
+        if (-not $hasZip) { continue }
+        if ($null -eq $bestRel -or (Compare-GpuUlVersionTag -A ([string]$rel.tag_name) -B ([string]$bestRel.tag_name)) -gt 0) {
+            $bestRel = $rel
         }
+    }
+    if ($null -ne $bestRel) {
+        return $bestRel
     }
     throw "No release containing nv-uefi-unlocker-v*.zip found in $Repo."
 }
@@ -240,7 +245,7 @@ function Invoke-CurlDownload {
             try {
                 if (-not $isSocks) {
                     Initialize-GpuUlHttpDownloader
-                    $bytes = [GpuUl.HttpDownloader]::DownloadFile($Url, $partPath, $effProxy, 'GPU-UL/0.2.7 (PowerShell)', 20000, 25000, $label)
+                    $bytes = [GpuUl.HttpDownloader]::DownloadFile($Url, $partPath, $effProxy, 'GPU-UL/0.2.8 (PowerShell)', 20000, 25000, $label)
                     if ($bytes -le 0 -and (-not (Test-Path -LiteralPath $partPath -PathType Leaf))) {
                         throw "Empty download result for $label"
                     }
@@ -341,24 +346,26 @@ function Sync-UpstreamRelease {
     $zipAsset = $null
     $ssdiagAsset = $null
     $sumsAsset = $null
+    $ga102Aon42Asset = $null
 
     foreach ($a in $rel.assets) {
         if ($a.name -match '^nv-uefi-unlocker-v.*\.zip$') { $zipAsset = $a }
         elseif ($a.name -match '^ssdiag-x86_64-windows-.*\.exe$') {
-            if (-not $ssdiagAsset -or $a.name -gt $ssdiagAsset.name) { $ssdiagAsset = $a }
+            if (-not $ssdiagAsset -or (Compare-GpuUlVersionTag -A ([string]$a.name) -B ([string]$ssdiagAsset.name)) -gt 0) {
+                $ssdiagAsset = $a
+            }
         }
-        elseif ($a.name -match '^SHA256SUMS\.') { $sumsAsset = $a }
+        elseif ($a.name -match '^SHA256SUMS\.' -and $a.name -notmatch '\.(asc|sig)$') { $sumsAsset = $a }
+        elseif ($a.name -match '^v67-ga102-aon42\.bin$') { $ga102Aon42Asset = $a }
     }
 
     if (-not $zipAsset) { throw "Release $resolvedTag does not contain an nv-uefi-unlocker-v*.zip bundle." }
     if (-not $sumsAsset) { throw "Release $resolvedTag does not contain a SHA256SUMS.* file." }
 
-    # 1. Download SHA256SUMS first and parse expected digests
+    # 1. Always re-download SHA256SUMS (<1 KB) to avoid stale manifests on in-place release amendments
     $sumsPath = Join-Path $relDir $sumsAsset.name
-    if ($ForceDownload -or -not (Test-Path -LiteralPath $sumsPath)) {
-        Write-Host "[sync] Downloading $($sumsAsset.name) ..."
-        Invoke-CurlDownload -Url $sumsAsset.browser_download_url -Destination $sumsPath
-    }
+    Write-Host "[sync] Downloading $($sumsAsset.name) ..."
+    Invoke-CurlDownload -Url $sumsAsset.browser_download_url -Destination $sumsPath
 
     $expectedMap = @{}
     foreach ($line in (Get-Content -LiteralPath $sumsPath)) {
@@ -385,6 +392,14 @@ function Sync-UpstreamRelease {
         $ssdiagSha = Invoke-VerifiedCachedDownload -Url $ssdiagAsset.browser_download_url -Destination $ssdiagPath -ExpectedSha256 $expectedMap[$ssdiagAsset.name] -DisplayName $ssdiagAsset.name -ForceDownload:$ForceDownload
     }
 
+    # 3b. Optionally download & verify v67-ga102-aon42.bin (if included and listed in SHA256SUMS)
+    $ga102Aon42Path = ''
+    $ga102Aon42Sha = ''
+    if ($ga102Aon42Asset -and $expectedMap.ContainsKey($ga102Aon42Asset.name)) {
+        $ga102Aon42Path = Join-Path $relDir $ga102Aon42Asset.name
+        $ga102Aon42Sha = Invoke-VerifiedCachedDownload -Url $ga102Aon42Asset.browser_download_url -Destination $ga102Aon42Path -ExpectedSha256 $expectedMap[$ga102Aon42Asset.name] -DisplayName $ga102Aon42Asset.name -ForceDownload:$ForceDownload
+    }
+
     # 4. Extract zip and verify every inner member against inner SHA256SUMS.txt
     Expand-Archive -LiteralPath $zipPath -DestinationPath $relDir -Force
     $innerSums = Join-Path $relDir 'SHA256SUMS.txt'
@@ -405,21 +420,24 @@ function Sync-UpstreamRelease {
 
     # 5. Record active release state
     $state = [ordered]@{
-        tag          = $resolvedTag
-        publishedAt  = [string]$rel.published_at
-        releaseDir   = $relDir
-        zipFile      = $zipPath
-        zipSha256    = $zipSha
-        ssdiagFile   = $ssdiagPath
-        ssdiagSha256 = $ssdiagSha
-        syncedAt     = (Get-Date).ToString('o')
+        tag              = $resolvedTag
+        publishedAt      = [string]$rel.published_at
+        releaseDir       = $relDir
+        zipFile          = $zipPath
+        zipSha256        = $zipSha
+        ssdiagFile       = $ssdiagPath
+        ssdiagSha256     = $ssdiagSha
+        ga102Aon42File   = $ga102Aon42Path
+        ga102Aon42Sha256 = $ga102Aon42Sha
+        syncedAt         = (Get-Date).ToString('o')
     } | ConvertTo-Json -Depth 4
     Write-Utf8NoBom -Path (Join-Path $WorkRoot 'active-release.json') -Content ($state + "`n")
 
     return [pscustomobject]@{
-        Tag        = $resolvedTag
-        ReleaseDir = $relDir
-        ZipPath    = $zipPath
-        SsdiagPath = $ssdiagPath
+        Tag            = $resolvedTag
+        ReleaseDir     = $relDir
+        ZipPath        = $zipPath
+        SsdiagPath     = $ssdiagPath
+        Ga102Aon42Path = $ga102Aon42Path
     }
 }

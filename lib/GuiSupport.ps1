@@ -90,12 +90,13 @@ function Get-GpuUlThemePalette {
 function Get-OneClickStepIndex {
     param([string]$Stage = '')
     switch ($Stage) {
-        'InitConfig'      { return [pscustomobject]@{ Current = 0; AllDone = $false } }
-        'SyncAndDeploy'   { return [pscustomobject]@{ Current = 1; AllDone = $false } }
-        'RebootToUnlock'  { return [pscustomobject]@{ Current = 2; AllDone = $false } }
-        'UnlockNow'       { return [pscustomobject]@{ Current = 3; AllDone = $false } }
-        'AlreadyUnlocked' { return [pscustomobject]@{ Current = 4; AllDone = $true } }
-        default           { return [pscustomobject]@{ Current = -1; AllDone = $false } }
+        'ReadOnlyScanOnly' { return [pscustomobject]@{ Current = 0; AllDone = $false; ReadOnly = $true } }
+        'InitConfig'       { return [pscustomobject]@{ Current = 0; AllDone = $false; ReadOnly = $false } }
+        'SyncAndDeploy'    { return [pscustomobject]@{ Current = 1; AllDone = $false; ReadOnly = $false } }
+        'RebootToUnlock'   { return [pscustomobject]@{ Current = 2; AllDone = $false; ReadOnly = $false } }
+        'UnlockNow'        { return [pscustomobject]@{ Current = 3; AllDone = $false; ReadOnly = $false } }
+        'AlreadyUnlocked'  { return [pscustomobject]@{ Current = 4; AllDone = $true;  ReadOnly = $false } }
+        default            { return [pscustomobject]@{ Current = -1; AllDone = $false; ReadOnly = $false } }
     }
 }
 
@@ -105,10 +106,14 @@ function Get-GpuUlStatusLevels {
         $Snapshot
     )
     $has = { param($name) $Snapshot.PSObject.Properties.Match($name).Count -gt 0 }
+    $isReadOnly = ((& $has 'IsReadOnlyGpu') -and [bool]$Snapshot.IsReadOnlyGpu)
     $isTuring = ((& $has 'IsTuringGpu') -and [bool]$Snapshot.IsTuringGpu)
+    $isAmpere = ((& $has 'IsAmpereGpu') -and [bool]$Snapshot.IsAmpereGpu)
 
     $gpu = 'err'
-    if ((& $has 'LiveGpuName') -and $Snapshot.LiveGpuName) {
+    if ($isReadOnly) {
+        $gpu = 'ok'
+    } elseif ((& $has 'LiveGpuName') -and $Snapshot.LiveGpuName) {
         $gpu = 'ok'
         if ($Snapshot.ExpectedUnlockedSMs -gt 0 -and $Snapshot.LiveCudaSMs -gt 0 -and $Snapshot.LiveCudaSMs -lt $Snapshot.ExpectedUnlockedSMs) {
             $gpu = 'warn'
@@ -121,7 +126,9 @@ function Get-GpuUlStatusLevels {
     }
 
     $media = 'warn'
-    if ($Snapshot.TargetDrive) {
+    if ($isReadOnly) {
+        $media = 'idle'
+    } elseif ($Snapshot.TargetDrive) {
         if ($Snapshot.TargetEfiExists) {
             $media = if ((& $has 'TargetEfiSigner') -and $Snapshot.TargetEfiSigner -and $Snapshot.TargetEfiSigner -ne '(unsigned)') { 'ok' } else { 'warn' }
         } else {
@@ -130,14 +137,18 @@ function Get-GpuUlStatusLevels {
     }
 
     $audit = 'idle'
-    if ($Snapshot.LoaderLogPassed) {
-        $audit = 'ok'
-    } elseif ((& $has 'LoaderLogExists') -and $Snapshot.LoaderLogExists) {
-        $audit = 'warn'
+    if (-not $isReadOnly) {
+        if ($Snapshot.LoaderLogPassed) {
+            $audit = 'ok'
+        } elseif ((& $has 'LoaderLogExists') -and $Snapshot.LoaderLogExists) {
+            $audit = 'warn'
+        }
     }
 
     $taskInstalled = ((& $has 'AutoTaskInstalled') -and [bool]$Snapshot.AutoTaskInstalled)
-    $task = if ($isTuring) {
+    $task = if ($isReadOnly) {
+        'ok'
+    } elseif ($isTuring -or $isAmpere) {
         if ($taskInstalled) { 'warn' } else { 'ok' }
     } else {
         if ($taskInstalled) { 'ok' } else { 'warn' }

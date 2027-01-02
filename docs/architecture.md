@@ -53,17 +53,18 @@ Configuration is loaded in `lib/Common.ps1` in increasing priority:
 3. Environment variable `GPU_UL_WORK_ROOT` (for `workRoot`)
 4. Explicit CLI parameters passed to `gpu-ul.ps1`
 
-## 4. One-Click State Machine & Native Visual Console (`v0.2.0`)
+## 4. One-Click State Machine & Native Visual Console (`v0.2.0+`)
 
-`lib/OneClick.ps1` exposes `Get-GpuUlLiveSnapshot` and `Resolve-OneClickPlan`, providing a deterministic 5-stage state machine shared by both the CLI (`gpu-ul.ps1 oneclick`) and the native Windows WinForms console (`gpu-ul-gui.ps1`, double-clicked via `GPU-UL.cmd`):
+`lib/OneClick.ps1` exposes `Get-GpuUlLiveSnapshot` and `Resolve-OneClickPlan`, providing a deterministic state machine shared by both the CLI (`gpu-ul.ps1 oneclick`) and the native Windows WinForms console (`gpu-ul-gui.ps1`, double-clicked via `GPU-UL.cmd`):
 
 | Stage | Condition | Recommended Action |
 | --- | --- | --- |
+| `ReadOnlyScanOnly` | Detected GPU is out-of-scope (`GP10x` Pascal, Hopper, or Blackwell) | Read-only `scan` / `verify` only; never prompts to deploy UEFI unlock media, install Auto-Task, or reboot |
 | `InitConfig` | `config.local.json` absent or `targetDrive` unset | Run Setup Wizard (auto-discovers non-`C:` work root, FAT32 volumes, GPU Device ID) |
 | `SyncAndDeploy` | No synced release or `<TargetDrive>\EFI\BOOT\BOOTX64.EFI` missing | Run full `sync -> build -> sign -> deploy` |
-| `UnlockNow` | Fresh `<TargetDrive>\loader.log` passed 5 gates and live SMs < expected | Run elevated `audit -> unlock -> verify` |
-| `AlreadyUnlocked` | Fresh `loader.log` passed and live CUDA SMs >= expected | Run standalone zero-Python `nvcuda.dll` verification |
-| `RebootToUnlock` | Signed media ready on a normal boot | Ensure AutoTask ready, preview matched firmware GUID, confirm, arm one-shot `BootNext` |
+| `UnlockNow` | Ada GPU with fresh `<TargetDrive>\loader.log` passing gates and live SMs < expected | Run elevated `audit -> unlock -> verify` |
+| `AlreadyUnlocked` | Fresh `loader.log` passed on non-OVR family (`tu10x`/`tu11x`/`ga102`), or Ada live CUDA SMs >= expected | Run standalone zero-Python `nvcuda.dll` verification |
+| `RebootToUnlock` | Signed media ready on a normal boot | Ensure AutoTask ready (Ada only), preview matched firmware GUID, confirm, arm one-shot `BootNext` |
 
 Desktop shortcuts (`gpu-ul.ps1 shortcut`) create `GPU-UL Console.lnk` (non-elevated; elevates via UAC on demand) and `GPU-UL One-Click Reboot Unlock.lnk` (with Shell Link Header `SLDF_RUNAS_USER` bit `0x20` at offset `0x15` and interactive confirmation before rebooting).
 
@@ -81,3 +82,19 @@ Desktop shortcuts (`gpu-ul.ps1 shortcut`) create `GPU-UL Console.lnk` (non-eleva
 Timing safety: `gpu-ul.ps1 unlock` creates `<workRoot>\logs\ovr-race.inprogress` (via `Get-OvrRaceMarkerPath`) for the duration of the `--ovr-race` call and always removes it in `finally`. While the marker exists, `GpuUl.SmiPoller` skips polling and `Get-GpuUlLiveSnapshot` skips the CUDA probe, so neither can touch the GPU during the driver-enable window. The GUI additionally pauses telemetry whenever any task it launched is running.
 
 The SM / TPC core map comes from `Get-GpuUlLatestTopology`, which scans the newest `scan-*.txt` / `ovr-post-*.txt` / `ovr-pre-*.txt` logs, takes the first one that contains a GPC x TPC matrix (`Parse-SsdiagOutput` -> `GpcMatrix`), and flags whether it was written after `LastBootUpTime` (current boot) or is stale.
+
+## 6. Upstream `v2.3.0-rc8` & `ssdiag 0.9.16` Architecture (`v0.2.8`)
+
+1. **SemVer Release Sync & GA102 Payload Guard (`lib/ReleaseSync.ps1`, `lib/Media.ps1`)**:
+   - `Compare-GpuUlVersionTag` compares upstream release tags and versioned `ssdiag` assets by numeric SemVer components (including pre-release suffixes such as `rc8` vs `rc10` and `0.9.16` vs `0.9.9`) instead of lexicographic string order.
+   - `SHA256SUMS.*` manifests are always fetched fresh before outer and inner SHA-256 verification so cached manifests never mask upstream changes.
+   - When an upstream release ships `v67-ga102-aon42.bin`, `sync` optionally caches and SHA-256-verifies it alongside the release bundle.
+   - `build` enforces `-Ga102Payload default|aon-all` (persisted via `"ga102Payload": "default"` in config): `"default"` stays on the standard 1-write GA102 payload, while `"aon-all"` checks that the synced upstream `make-usbroot.ps1` exposes `-Ga102Payload` (rc8+) and delegates generation of the 42-write AON golden payload to it (standalone `v67-ga102-aon42.bin` caching and SHA-256 verification occur during `sync`).
+2. **4-Family `loader.log` Auditor & Scoped Fatal Patterns (`lib/Parsers.ps1`)**:
+   - `Test-LoaderLog` auto-detects and audits all four upstream UEFI loader families: `ad102` (Ada 3-gate), `ga102` (both 1-write default and 42-write AON golden), `tu10x`, and `tu11x`.
+   - Fatal error matching is scoped to true abort, halt, and `CONFIRM` timeout lines rather than matching any `REFUSED` substring, keeping audits immune to non-fatal `v2.3.0-rc8` advisory lines (`ACPI-WIDEN: REFUSED`, `REBAR-ROUTE-AUTO: ... refused`, `REBAR-PLACE: REFUSED`, `ACPI-PATCH: INI-REFUSED`).
+3. **Full `v2.3.0-rc8` `tx.ini` Non-Managed Key Preservation (`lib/Media.ps1`)**:
+   - Rebuilding staged or deployed `tx.ini` strips only stale GPU-UL-managed keys (`i_know_what_i_am_doing`, `quadro`) and preserves all non-managed user directives intact: standard key-value rc8 options (`rebar_route`, `rebar_realloc`, `acpi_widen`, `devid_swap`, `ecc`, `msix`, `rebar_cap`, `sriov`), bare flag keys without `=`, and repeatable multi-occurrence keys.
+4. **Out-of-Scope `ReadOnlyScanOnly` Stage & Non-OVR Family Routing (`lib/Common.ps1`, `lib/OneClick.ps1`, `gpu-ul-gui.ps1`)**:
+   - Out-of-scope architectures — Pascal (`GP10x`), Hopper (`GH100`), and Blackwell (`GB10x`/`GB20x`) — enter `ReadOnlyScanOnly`, restricting orchestration to read-only `scan` and `verify` without prompting to deploy UEFI unlock media or reboot.
+   - Supported non-OVR families — Turing (`TU10x`/`TU11x`) and Ampere (`GA10x`) — do not use the Windows-side Ada OVR race; a fresh passing UEFI `loader.log` transitions directly to `AlreadyUnlocked`, and `oneclick` / GUI skip the Ada-only `GPU-UL-AutoUnlock` logon task.
