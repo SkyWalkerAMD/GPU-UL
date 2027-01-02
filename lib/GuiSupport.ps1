@@ -280,11 +280,168 @@ function Get-GpuUlLatestTopology {
                 FullDieTpcs   = $parsed.FullDieTpcs
                 ActiveSms     = $parsed.ActiveSms
                 FullDieSms    = $parsed.FullDieSms
+                SmPerTpc      = $(if ($parsed.PSObject.Properties.Match('SmPerTpc').Count -gt 0 -and [int]$parsed.SmPerTpc -gt 0) { [int]$parsed.SmPerTpc } else { 2 })
                 Matrix        = $parsed.GpcMatrix
             }
         }
     }
     return $null
+}
+
+$script:GpuUlTelemetryKeys = @('TempC', 'PowerW', 'GpuClockMHz', 'MemClockMHz', 'VramUsedMiB', 'UtilPct', 'FanPct')
+
+function New-GpuUlTelemetryHistory {
+    param([int]$MaxPoints = 30)
+    $h = @{ MaxPoints = [Math]::Max(2, $MaxPoints) }
+    foreach ($k in $script:GpuUlTelemetryKeys) {
+        $h[$k] = New-Object 'System.Collections.Generic.List[double]'
+    }
+    return $h
+}
+
+function Add-GpuUlTelemetrySample {
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$History,
+        [Parameter(Mandatory = $true)]
+        $Sample
+    )
+    foreach ($k in $script:GpuUlTelemetryKeys) {
+        $v = $null
+        if ($Sample.PSObject.Properties.Match($k).Count -gt 0) { $v = $Sample.$k }
+        $d = if ($null -eq $v) { [double]::NaN } else { [double]$v }
+        $History[$k].Add($d)
+        while ($History[$k].Count -gt [int]$History.MaxPoints) {
+            $History[$k].RemoveAt(0)
+        }
+    }
+}
+
+function Get-GpuUlSparklinePoints {
+    # Maps a value series onto a rectangle; new samples enter from the right edge so the
+    # chart scrolls left. NaN samples (nvidia-smi N/A) are skipped.
+    param(
+        [double[]]$Values = @(),
+        [double]$Min = 0.0,
+        [double]$Max = 100.0,
+        [single]$X = 0,
+        [single]$Y = 0,
+        [single]$Width = 100,
+        [single]$Height = 10,
+        [int]$Capacity = 0
+    )
+    Add-Type -AssemblyName System.Drawing
+    $pts = New-Object 'System.Collections.Generic.List[System.Drawing.PointF]'
+    $n = @($Values).Count
+    if ($n -eq 0 -or $Width -le 0 -or $Height -le 0) {
+        return ,($pts.ToArray())
+    }
+    $slots = if ($Capacity -gt 1) { [Math]::Max($Capacity, $n) } else { [Math]::Max(2, $n) }
+    $step = [double]$Width / ($slots - 1)
+    $offset = $slots - $n
+    $range = $Max - $Min
+    if ($range -le 0) { $range = 1.0 }
+    for ($i = 0; $i -lt $n; $i++) {
+        $v = [double]$Values[$i]
+        if ([double]::IsNaN($v)) { continue }
+        $ratio = ($v - $Min) / $range
+        if ($ratio -lt 0) { $ratio = 0.0 }
+        if ($ratio -gt 1) { $ratio = 1.0 }
+        $px = [single]($X + ($offset + $i) * $step)
+        $py = [single]($Y + $Height - $ratio * $Height)
+        $pts.Add((New-Object System.Drawing.PointF($px, $py)))
+    }
+    return ,($pts.ToArray())
+}
+
+function Get-GpuUlSeriesRange {
+    # Auto-scales a sparkline to the recent data (so small trends stay visible) while keeping a
+    # minimum vertical span and staying inside [Floor, Ceiling].
+    param(
+        [double[]]$Values = @(),
+        [double]$MinSpan = 10.0,
+        [double]$Floor = 0.0,
+        [double]$Ceiling = [double]::MaxValue
+    )
+    $lo = [double]::NaN
+    $hi = [double]::NaN
+    foreach ($v in @($Values)) {
+        $d = [double]$v
+        if ([double]::IsNaN($d)) { continue }
+        if ([double]::IsNaN($lo) -or $d -lt $lo) { $lo = $d }
+        if ([double]::IsNaN($hi) -or $d -gt $hi) { $hi = $d }
+    }
+    if ([double]::IsNaN($lo)) {
+        return [pscustomobject]@{ Min = $Floor; Max = [Math]::Min($Ceiling, $Floor + $MinSpan) }
+    }
+    $pad = ($hi - $lo) * 0.15
+    $lo = $lo - $pad
+    $hi = $hi + $pad
+    if (($hi - $lo) -lt $MinSpan) {
+        $mid = ($hi + $lo) / 2.0
+        $lo = $mid - $MinSpan / 2.0
+        $hi = $mid + $MinSpan / 2.0
+    }
+    if ($lo -lt $Floor) {
+        $hi = $hi + ($Floor - $lo)
+        $lo = $Floor
+    }
+    if ($hi -gt $Ceiling) {
+        $lo = [Math]::Max($Floor, $lo - ($hi - $Ceiling))
+        $hi = $Ceiling
+    }
+    return [pscustomobject]@{ Min = $lo; Max = $hi }
+}
+
+function Get-GpuUlTpcTagInfo {
+    param([string]$Tag = '')
+    $t = if ($Tag) { $Tag.Trim().ToUpperInvariant() } else { '' }
+    switch ($t) {
+        'ON'    { return [pscustomobject]@{ Tag = 'ON';  DescKey = 'TagDescOn';      Level = 'ok' } }
+        'OFF'   { return [pscustomobject]@{ Tag = 'OFF'; DescKey = 'TagDescOff';     Level = 'warn' } }
+        'REC'   { return [pscustomobject]@{ Tag = 'REC'; DescKey = 'TagDescRec';     Level = 'accent' } }
+        'DEF'   { return [pscustomobject]@{ Tag = 'DEF'; DescKey = 'TagDescDef';     Level = 'err' } }
+        default { return [pscustomobject]@{ Tag = $(if ($t) { $t } else { '??' }); DescKey = 'TagDescUnknown'; Level = 'idle' } }
+    }
+}
+
+function Format-GpuUlTpcLabel {
+    param([int]$Gpc, [int]$Tpc, [string]$Tag = '')
+    if ($Tag) { return ('GPC{0}.TPC{1} [{2}]' -f $Gpc, $Tpc, $Tag) }
+    return ('GPC{0}.TPC{1}' -f $Gpc, $Tpc)
+}
+
+function Find-GpuUlTopoCell {
+    param(
+        [object[]]$Cells = @(),
+        [int]$X,
+        [int]$Y
+    )
+    foreach ($c in @($Cells)) {
+        if ($null -eq $c) { continue }
+        if ($X -ge $c.X -and $X -lt ($c.X + $c.W) -and $Y -ge $c.Y -and $Y -lt ($c.Y + $c.H)) {
+            return $c
+        }
+    }
+    return $null
+}
+
+function Get-GpuUlSplitDistance {
+    # Pure clamp used by the resizable log splitter: returns the SplitterDistance that gives the
+    # bottom (log) panel the requested height while honoring both panel minimums.
+    param(
+        [int]$TotalHeight,
+        [int]$SplitterWidth,
+        [int]$BottomHeight,
+        [int]$Panel1Min,
+        [int]$Panel2Min
+    )
+    $maxDist = $TotalHeight - $SplitterWidth - $Panel2Min
+    $dist = $TotalHeight - $SplitterWidth - [Math]::Max($BottomHeight, $Panel2Min)
+    if ($dist -gt $maxDist) { $dist = $maxDist }
+    if ($dist -lt $Panel1Min) { $dist = $Panel1Min }
+    if ($dist -gt $maxDist) { $dist = [Math]::Max(0, $maxDist) }
+    return [int]$dist
 }
 
 function Read-GpuUlLogTail {

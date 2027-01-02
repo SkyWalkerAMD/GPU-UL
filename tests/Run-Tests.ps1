@@ -1088,6 +1088,64 @@ $json = ('{"ga102_payload":"' + $Ga102Payload + '","bound":' + ($bound.ToString(
     Assert-True ($ptx120 -match '\.version 8\.7') 'sm_120 emits PTX 8.7 (CUDA 12.8 R570+ compat)'
 }
 
+# Check 18: Dashboard v0.2.9 helpers - telemetry history, sparkline geometry, auto-range, core map hit-test, tag info, splitter clamp
+Invoke-TestCase 'Check 18 - GUI v0.2.9: telemetry history, sparklines, auto-range, core map hit-test/tooltips, log splitter clamp' {
+    # 18a. Rolling telemetry history (bounded, NaN for N/A)
+    $h = New-GpuUlTelemetryHistory -MaxPoints 5
+    for ($i = 0; $i -lt 8; $i++) {
+        $line = ('0x270410DE, NVIDIA GeForce RTX 4080, {0}, 100.0, 320.0, 2730, 11201, 2048, 16376, 10, [N/A]' -f (40 + $i))
+        Add-GpuUlTelemetrySample -History $h -Sample (ConvertFrom-NvSmiTelemetry -Text $line)
+    }
+    Assert-Equal $h['TempC'].Count 5 'history capped at MaxPoints'
+    Assert-Equal $h['TempC'][0] 43 'oldest samples dropped first'
+    Assert-Equal $h['TempC'][4] 47 'newest sample last'
+    Assert-True ([double]::IsNaN($h['FanPct'][0])) 'N/A fan stored as NaN'
+
+    # 18b. Sparkline geometry (right-aligned, inverted Y, NaN skipped)
+    $pts = Get-GpuUlSparklinePoints -Values @(0.0, 50.0, 100.0) -Min 0 -Max 100 -X 0 -Y 0 -Width 100 -Height 10
+    Assert-Equal $pts.Length 3 'three points'
+    Assert-True ([Math]::Abs($pts[0].X - 0) -lt 0.01 -and [Math]::Abs($pts[0].Y - 10) -lt 0.01) 'min value at bottom-left'
+    Assert-True ([Math]::Abs($pts[1].X - 50) -lt 0.01 -and [Math]::Abs($pts[1].Y - 5) -lt 0.01) 'mid value centered'
+    Assert-True ([Math]::Abs($pts[2].X - 100) -lt 0.01 -and [Math]::Abs($pts[2].Y - 0) -lt 0.01) 'max value at top-right'
+    $ptsCap = Get-GpuUlSparklinePoints -Values @(10.0, 20.0) -Min 0 -Max 100 -X 0 -Y 0 -Width 100 -Height 10 -Capacity 11
+    Assert-True ([Math]::Abs($ptsCap[1].X - 100) -lt 0.01 -and [Math]::Abs($ptsCap[0].X - 90) -lt 0.01) 'short series right-aligned within capacity'
+    $ptsNaN = Get-GpuUlSparklinePoints -Values @(10.0, [double]::NaN, 30.0) -Min 0 -Max 100 -X 0 -Y 0 -Width 100 -Height 10
+    Assert-Equal $ptsNaN.Length 2 'NaN sample skipped'
+
+    # 18c. Auto-range keeps small trends visible with a minimum span and bounds
+    $r1 = Get-GpuUlSeriesRange -Values @(44.0, 46.0, 45.0) -MinSpan 10 -Floor 0 -Ceiling 100
+    Assert-True (($r1.Max - $r1.Min) -ge 10 -and $r1.Min -le 44 -and $r1.Max -ge 46) 'min span honored around data'
+    $r2 = Get-GpuUlSeriesRange -Values @(1.0, 2.0) -MinSpan 20 -Floor 0 -Ceiling 100
+    Assert-True ($r2.Min -ge 0 -and $r2.Max -le 100 -and ($r2.Max - $r2.Min) -ge 20) 'floor respected'
+    $r3 = Get-GpuUlSeriesRange -Values @([double]::NaN) -MinSpan 10 -Floor 0 -Ceiling 100
+    Assert-True ($r3.Min -eq 0 -and $r3.Max -eq 10) 'all-NaN falls back to floor..floor+span'
+
+    # 18d. Core map hit-test, labels, and tag descriptions
+    $cells = @(
+        [pscustomobject]@{ X = 10; Y = 10; W = 20; H = 10; Gpc = 0; Tpc = 0; Tag = 'OFF' },
+        [pscustomobject]@{ X = 33; Y = 10; W = 20; H = 10; Gpc = 1; Tpc = 0; Tag = 'REC' }
+    )
+    $hit = Find-GpuUlTopoCell -Cells $cells -X 40 -Y 15
+    Assert-True ($null -ne $hit -and $hit.Gpc -eq 1 -and $hit.Tag -eq 'REC') 'hit-test finds GPC1.TPC0'
+    Assert-True ($null -eq (Find-GpuUlTopoCell -Cells $cells -X 31 -Y 15)) 'gap between cells is a miss'
+    Assert-True ($null -eq (Find-GpuUlTopoCell -Cells $cells -X 30 -Y 15)) 'right edge exclusive'
+    Assert-Equal (Format-GpuUlTpcLabel -Gpc 1 -Tpc 0 -Tag 'REC') 'GPC1.TPC0 [REC]' 'label format'
+    Assert-Equal (Get-GpuUlTpcTagInfo -Tag 'REC').DescKey 'TagDescRec' 'REC description key'
+    Assert-Equal (Get-GpuUlTpcTagInfo -Tag 'def').Level 'err' 'DEF level (case-insensitive)'
+    Assert-Equal (Get-GpuUlTpcTagInfo -Tag '??').DescKey 'TagDescUnknown' 'unreadable description key'
+    $i18n = (Get-GpuUlI18nCatalog -LibDir (Join-Path $RepoRoot 'lib')).gui
+    foreach ($lang in @('zh', 'en')) {
+        foreach ($k in @('TagDescOn', 'TagDescOff', 'TagDescRec', 'TagDescDef', 'TagDescUnknown', 'TopoSmFmt', 'TopoClickCopy', 'TopoCopiedFmt', 'LogCollapseBtn', 'LogExpandBtn')) {
+            Assert-True (-not [string]::IsNullOrEmpty([string]$i18n.$lang.$k)) "i18n $lang.$k present"
+        }
+    }
+
+    # 18e. Splitter clamp honors both panel minimums
+    Assert-Equal (Get-GpuUlSplitDistance -TotalHeight 700 -SplitterWidth 8 -BottomHeight 200 -Panel1Min 380 -Panel2Min 44) 492 'normal expanded log height'
+    Assert-Equal (Get-GpuUlSplitDistance -TotalHeight 700 -SplitterWidth 8 -BottomHeight 10 -Panel1Min 380 -Panel2Min 44) 648 'collapsed clamps to Panel2 minimum'
+    Assert-Equal (Get-GpuUlSplitDistance -TotalHeight 700 -SplitterWidth 8 -BottomHeight 600 -Panel1Min 380 -Panel2Min 44) 380 'oversized log clamps to Panel1 minimum'
+}
+
 # Check 09 (optional): Live CUDA multi-SM verification
 if ($RunLiveCuda) {
     Invoke-TestCase 'Check 09 - Live zero-Python nvcuda.dll multi-SM compute check' {

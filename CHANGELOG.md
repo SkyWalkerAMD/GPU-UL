@@ -2,6 +2,17 @@
 
 All notable changes to `GPU-UL` are documented in this file. Dates use Asia/Tokyo (JST, UTC+9).
 
+## [0.2.9] - 2027-01-02
+
+### Changed
+- **Live telemetry trend sparklines (`gpu-ul-gui.ps1`)**: every GPU telemetry row (temperature, board power, core / memory clock, VRAM, load, fan) now shows a 60-second sparkline (30 samples at 2 s) between the label and the value, auto-scaled with a per-metric minimum span so small changes stay visible; the header notes the trend window.
+- **Interactive SM / TPC core map (`gpu-ul-gui.ps1`)**: larger cells, `T0..Tn` TPC row labels, the cut tag printed inside non-active cells, a hover outline plus tooltip (`GPCx.TPCy`, tag meaning, SM per TPC), and click-to-copy of `GPCx.TPCy [TAG]` to the clipboard (logged in the console).
+- **Resizable, collapsible log (`gpu-ul-gui.ps1`)**: the dashboard and the log now sit in a horizontal splitter with a dotted grip; the log can be dragged to any height or collapsed to its header bar with the new `Collapse` / `Expand Log` button, and it expands automatically whenever a task starts. The core map gets more vertical space (status 42% / core map 58%).
+
+### Added
+- **`lib/GuiSupport.ps1`**: `New-GpuUlTelemetryHistory`, `Add-GpuUlTelemetrySample`, `Get-GpuUlSparklinePoints`, `Get-GpuUlSeriesRange`, `Get-GpuUlTpcTagInfo`, `Format-GpuUlTpcLabel`, `Find-GpuUlTopoCell`, `Get-GpuUlSplitDistance`; `Get-GpuUlLatestTopology` now returns `SmPerTpc`.
+- **Check 18 (`tests/Run-Tests.ps1`)** (mutation-verified) and an extended GUI smoke test covering sparkline history, core-map hit-testing/tooltips, and log collapse/expand (including a collapsed-layout screenshot with `-SnapshotDir`).
+
 ## [0.2.8] - 2027-01-02
 
 ### Fixed

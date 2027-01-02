@@ -77,6 +77,12 @@ $script:TelemetryError = ''
 $script:TelemetrySeq = -1
 $script:MaxGpuClk = 0.0
 $script:MaxMemClk = 0.0
+$script:TelHistory = New-GpuUlTelemetryHistory -MaxPoints 30
+$script:TopoCells = @()
+$script:TopoHoverKey = ''
+$script:LogCollapsed = $false
+$script:LogExpandedHeight = 0
+$script:SplitReady = $false
 $script:ActiveRunner = $null
 $script:ActiveUac = $null
 $script:BgJob = $null
@@ -236,8 +242,11 @@ function Build-GpuUlGuiForm {
     $form.MinimumSize = New-Object System.Drawing.Size(1000, 760)
     $form.StartPosition = 'CenterScreen'
     $tip = New-Object System.Windows.Forms.ToolTip
+    $topoTip = New-Object System.Windows.Forms.ToolTip
+    $topoTip.UseAnimation = $false
+    $topoTip.UseFading = $false
 
-    $root = New-GpuUlTable -Cols @('P:100') -Rows @('A:58', 'A:52', 'A:360', 'A:52', 'A:46', 'P:100')
+    $root = New-GpuUlTable -Cols @('P:100') -Rows @('A:58', 'A:52', 'P:100')
     $root.Padding = New-Object System.Windows.Forms.Padding(0)
     $form.Controls.Add($root)
 
@@ -247,7 +256,7 @@ function Build-GpuUlGuiForm {
     $root.Controls.Add($header, 0, 0)
 
     $lblBrand = New-Object System.Windows.Forms.Label
-    $lblBrand.Text = 'GPU-UL v0.2.8'
+    $lblBrand.Text = 'GPU-UL v0.2.9'
     $lblBrand.Font = $script:Fonts.Brand
     $lblBrand.Dock = 'Fill'
     $lblBrand.TextAlign = 'MiddleLeft'
@@ -290,11 +299,25 @@ function Build-GpuUlGuiForm {
     Enable-GpuUlDoubleBuffer -Control $stepCard
     $root.Controls.Add($stepCard, 0, 1)
 
-    # Row 2: status + core map (left) and live telemetry (right)
+    # Row 2: resizable split - upper dashboard (cards + actions) / lower collapsible log
+    $split = New-Object System.Windows.Forms.SplitContainer
+    $split.Dock = 'Fill'
+    $split.Margin = New-Object System.Windows.Forms.Padding(0)
+    $split.Orientation = 'Horizontal'
+    $split.SplitterWidth = 8
+    $split.FixedPanel = 'Panel2'
+    $split.TabStop = $false
+    Enable-GpuUlDoubleBuffer -Control $split
+    $root.Controls.Add($split, 0, 2)
+
+    $upper = New-GpuUlTable -Cols @('P:100') -Rows @('P:100', 'A:52', 'A:46')
+    $split.Panel1.Controls.Add($upper)
+
+    # Upper row 0: status + core map (left) and live telemetry (right)
     $middle = New-GpuUlTable -Cols @('P:57', 'P:43') -Rows @('P:100')
     $middle.Margin = New-Object System.Windows.Forms.Padding(8, 0, 8, 0)
-    $root.Controls.Add($middle, 0, 2)
-    $leftCol = New-GpuUlTable -Cols @('P:100') -Rows @('P:47', 'P:53')
+    $upper.Controls.Add($middle, 0, 0)
+    $leftCol = New-GpuUlTable -Cols @('P:100') -Rows @('P:42', 'P:58')
     $middle.Controls.Add($leftCol, 0, 0)
 
     $cardStatus = New-GpuUlCard
@@ -353,7 +376,7 @@ function Build-GpuUlGuiForm {
     $pnlPrimary.WrapContents = $false
     $pnlPrimary.Margin = New-Object System.Windows.Forms.Padding(8, 0, 8, 0)
     $pnlPrimary.Padding = New-Object System.Windows.Forms.Padding(6, 2, 0, 0)
-    $root.Controls.Add($pnlPrimary, 0, 3)
+    $upper.Controls.Add($pnlPrimary, 0, 1)
 
     $btnSmart   = New-ActionButton -Width 256 -Red 22  -Green 163 -Blue 74
     $btnReboot  = New-ActionButton -Width 214 -Red 37  -Green 99  -Blue 235
@@ -369,7 +392,7 @@ function Build-GpuUlGuiForm {
     $pnlSec.WrapContents = $false
     $pnlSec.Margin = New-Object System.Windows.Forms.Padding(8, 0, 8, 0)
     $pnlSec.Padding = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
-    $root.Controls.Add($pnlSec, 0, 4)
+    $upper.Controls.Add($pnlSec, 0, 2)
 
     $btnWizard    = New-ToolButton -Width 120
     $btnPartGuide = New-ToolButton -Width 120
@@ -400,10 +423,10 @@ function Build-GpuUlGuiForm {
     $btnApplyAR = New-ToolButton -Width 104
     foreach ($c in @($btnWizard, $btnPartGuide, $btnAutoTask, $btnShortcut, $lblAutoRun, $cmbAutoRun, $btnApplyAR)) { [void]$pnlSec.Controls.Add($c) }
 
-    # Row 5: color-coded log
-    $cardLog = New-GpuUlCard -ExtraButtons 3
-    $root.Controls.Add($cardLog.Card, 0, 5)
-    $cardLog.Card.Margin = New-Object System.Windows.Forms.Padding(14, 4, 14, 10)
+    # Lower split panel: color-coded, collapsible log
+    $cardLog = New-GpuUlCard -ExtraButtons 4
+    $split.Panel2.Padding = New-Object System.Windows.Forms.Padding(14, 0, 14, 10)
+    $split.Panel2.Controls.Add($cardLog.Card)
     $cardLog.Body.Padding = New-Object System.Windows.Forms.Padding(1)
     $txtLog = New-Object System.Windows.Forms.RichTextBox
     $txtLog.Dock = 'Fill'
@@ -418,7 +441,10 @@ function Build-GpuUlGuiForm {
     return [pscustomobject]@{
         Form         = $form
         Tip          = $tip
+        TopoTip      = $topoTip
         Root         = $root
+        Split        = $split
+        Upper        = $upper
         Header       = $header
         LblBrand     = $lblBrand
         LblBadge     = $lblBadge
@@ -437,7 +463,7 @@ function Build-GpuUlGuiForm {
         PnlTopo      = $pnlTopo
         PnlTel       = $pnlTel
         BtnScan      = $cardTopo.Buttons[0]
-        FlowPanels   = @($pnlPrimary, $pnlSec, $middle, $leftCol, $root)
+        FlowPanels   = @($pnlPrimary, $pnlSec, $middle, $leftCol, $root, $upper, $split, $split.Panel1, $split.Panel2)
         BtnSmart     = $btnSmart
         BtnReboot    = $btnReboot
         BtnUpgrade   = $btnUpgrade
@@ -453,6 +479,7 @@ function Build-GpuUlGuiForm {
         BtnCopyLog   = $cardLog.Buttons[0]
         BtnExportLog = $cardLog.Buttons[1]
         BtnClear     = $cardLog.Buttons[2]
+        BtnToggleLog = $cardLog.Buttons[3]
         TxtLog       = $txtLog
     }
 }
@@ -605,7 +632,7 @@ function Draw-GpuUlTelemetry {
 
     $metrics = @()
     $tempRatio = if ($null -ne $t.TempC) { [double]$t.TempC / 100.0 } else { 0.0 }
-    $metrics += @{ L = (Get-UiText 'TelTemp'); V = (Format-TelValue $t.TempC '{0:N0}' (' ' + $script:Sym.Deg + 'C')); R = $tempRatio; C = (Get-RatioColor $tempRatio 0.70 0.83) }
+    $metrics += @{ L = (Get-UiText 'TelTemp'); V = (Format-TelValue $t.TempC '{0:N0}' (' ' + $script:Sym.Deg + 'C')); R = $tempRatio; C = (Get-RatioColor $tempRatio 0.70 0.83); K = 'TempC'; Max = 100.0; Span = 10.0 }
 
     $pwrRatio = 0.0
     $pwrText = Format-TelValue $t.PowerW '{0:N0}' ' W'
@@ -613,13 +640,14 @@ function Draw-GpuUlTelemetry {
         $pwrRatio = [double]$t.PowerW / [double]$t.PowerLimitW
         $pwrText = ('{0:N0} / {1:N0} W' -f $t.PowerW, $t.PowerLimitW)
     }
-    $metrics += @{ L = (Get-UiText 'TelPower'); V = $pwrText; R = $pwrRatio; C = (Get-RatioColor $pwrRatio 0.90 0.98) }
+    $pwrMax = if ($null -ne $t.PowerLimitW -and $t.PowerLimitW -gt 0) { [double]$t.PowerLimitW } else { 450.0 }
+    $metrics += @{ L = (Get-UiText 'TelPower'); V = $pwrText; R = $pwrRatio; C = (Get-RatioColor $pwrRatio 0.90 0.98); K = 'PowerW'; Max = $pwrMax; Span = 30.0 }
 
     $gRatio = if ($null -ne $t.GpuClockMHz -and $script:MaxGpuClk -gt 0) { [double]$t.GpuClockMHz / $script:MaxGpuClk } else { 0.0 }
-    $metrics += @{ L = (Get-UiText 'TelGpuClk'); V = (Format-TelValue $t.GpuClockMHz '{0:N0}' ' MHz'); R = $gRatio; C = $p.Accent }
+    $metrics += @{ L = (Get-UiText 'TelGpuClk'); V = (Format-TelValue $t.GpuClockMHz '{0:N0}' ' MHz'); R = $gRatio; C = $p.Accent; K = 'GpuClockMHz'; Max = [Math]::Max(1.0, $script:MaxGpuClk); Span = 300.0 }
 
     $mRatio = if ($null -ne $t.MemClockMHz -and $script:MaxMemClk -gt 0) { [double]$t.MemClockMHz / $script:MaxMemClk } else { 0.0 }
-    $metrics += @{ L = (Get-UiText 'TelMemClk'); V = (Format-TelValue $t.MemClockMHz '{0:N0}' ' MHz'); R = $mRatio; C = $p.Accent }
+    $metrics += @{ L = (Get-UiText 'TelMemClk'); V = (Format-TelValue $t.MemClockMHz '{0:N0}' ' MHz'); R = $mRatio; C = $p.Accent; K = 'MemClockMHz'; Max = [Math]::Max(1.0, $script:MaxMemClk); Span = 500.0 }
 
     $vRatio = 0.0
     $vText = 'N/A'
@@ -627,27 +655,62 @@ function Draw-GpuUlTelemetry {
         $vRatio = [double]$t.VramUsedMiB / [double]$t.VramTotalMiB
         $vText = ('{0:N1} / {1:N1} GB' -f ($t.VramUsedMiB / 1024.0), ($t.VramTotalMiB / 1024.0))
     }
-    $metrics += @{ L = (Get-UiText 'TelVram'); V = $vText; R = $vRatio; C = (Get-RatioColor $vRatio 0.85 0.95) }
+    $vramMax = if ($null -ne $t.VramTotalMiB -and $t.VramTotalMiB -gt 0) { [double]$t.VramTotalMiB } else { 1.0 }
+    $metrics += @{ L = (Get-UiText 'TelVram'); V = $vText; R = $vRatio; C = (Get-RatioColor $vRatio 0.85 0.95); K = 'VramUsedMiB'; Max = $vramMax; Span = 512.0 }
 
     $uRatio = if ($null -ne $t.UtilPct) { [double]$t.UtilPct / 100.0 } else { 0.0 }
-    $metrics += @{ L = (Get-UiText 'TelUtil'); V = (Format-TelValue $t.UtilPct '{0:N0}' ' %'); R = $uRatio; C = $p.Accent }
+    $metrics += @{ L = (Get-UiText 'TelUtil'); V = (Format-TelValue $t.UtilPct '{0:N0}' ' %'); R = $uRatio; C = $p.Accent; K = 'UtilPct'; Max = 100.0; Span = 20.0 }
 
     $fRatio = if ($null -ne $t.FanPct) { [double]$t.FanPct / 100.0 } else { 0.0 }
-    $metrics += @{ L = (Get-UiText 'TelFan'); V = (Format-TelValue $t.FanPct '{0:N0}' ' %'); R = $fRatio; C = $p.Accent }
+    $metrics += @{ L = (Get-UiText 'TelFan'); V = (Format-TelValue $t.FanPct '{0:N0}' ' %'); R = $fRatio; C = $p.Accent; K = 'FanPct'; Max = 100.0; Span = 20.0 }
 
     $top = $headH + [int](4 * $scale)
     $rowH = [Math]::Max(20, [int](($PanelHeight - $top) / $metrics.Count))
     $textH = [int](18 * $scale)
     $barH = [Math]::Max(4, [int](6 * $scale))
-    $valueW = [int](150 * $scale)
+    $valueW = [int](132 * $scale)
+    $labelW = [int](92 * $scale)
+    $sparkGap = [int](8 * $scale)
+    $sparkX = $labelW + $sparkGap
+    $sparkW = $PanelWidth - $valueW - $sparkGap - $sparkX
+    $hist = $script:TelHistory
+    $cap = if ($hist) { [int]$hist.MaxPoints } else { 30 }
 
     for ($i = 0; $i -lt $metrics.Count; $i++) {
         $m = $metrics[$i]
         $y = $top + $rowH * $i
-        $lr = New-Object System.Drawing.Rectangle(0, $y, [Math]::Max(10, $PanelWidth - $valueW), $textH)
+        $lr = New-Object System.Drawing.Rectangle(0, $y, [Math]::Max(10, $labelW), $textH)
         [System.Windows.Forms.TextRenderer]::DrawText($Gfx, [string]$m.L, $script:Fonts.Base, $lr, $p.SubText, $leftFlags)
         $vr = New-Object System.Drawing.Rectangle(([Math]::Max(0, $PanelWidth - $valueW)), $y, $valueW, $textH)
         [System.Windows.Forms.TextRenderer]::DrawText($Gfx, [string]$m.V, $script:Fonts.Value, $vr, $p.Text, $rightFlags)
+
+        # 60 s trend sparkline between the label and the value
+        if ($hist -and $m.K -and $sparkW -ge [int](40 * $scale) -and $hist[$m.K].Count -ge 2) {
+            $series = $hist[$m.K].ToArray()
+            $rng = Get-GpuUlSeriesRange -Values $series -MinSpan ([double]$m.Span) -Floor 0 -Ceiling ([Math]::Max([double]$m.Max, 1.0))
+            $pts = Get-GpuUlSparklinePoints -Values $series -Min $rng.Min -Max $rng.Max -X $sparkX -Y ($y + 2) -Width $sparkW -Height ($textH - 4) -Capacity $cap
+            if ($pts.Length -ge 2) {
+                $oldMode = $Gfx.SmoothingMode
+                $Gfx.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+                $poly = New-Object 'System.Collections.Generic.List[System.Drawing.PointF]'
+                $baseY = [single]($y + $textH - 2)
+                $poly.Add((New-Object System.Drawing.PointF($pts[0].X, $baseY)))
+                foreach ($pt in $pts) { $poly.Add($pt) }
+                $poly.Add((New-Object System.Drawing.PointF($pts[$pts.Length - 1].X, $baseY)))
+                $areaBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(48, $m.C.R, $m.C.G, $m.C.B))
+                $Gfx.FillPolygon($areaBrush, $poly.ToArray())
+                $areaBrush.Dispose()
+                $linePen = New-Object System.Drawing.Pen($m.C, [single][Math]::Max(1.0, 1.5 * $scale))
+                $Gfx.DrawLines($linePen, $pts)
+                $linePen.Dispose()
+                $dotBrush = New-Object System.Drawing.SolidBrush($m.C)
+                $last = $pts[$pts.Length - 1]
+                $dr = [single](2.5 * $scale)
+                $Gfx.FillEllipse($dotBrush, ($last.X - $dr), ($last.Y - $dr), (2 * $dr), (2 * $dr))
+                $dotBrush.Dispose()
+                $Gfx.SmoothingMode = $oldMode
+            }
+        }
 
         $by = $y + $textH + [int](3 * $scale)
         $trackBrush = New-Object System.Drawing.SolidBrush($p.Track)
@@ -684,6 +747,7 @@ function Draw-GpuUlTopology {
     $centerFlags = [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine'
 
     $topo = $script:Topology
+    $script:TopoCells = @()
     if ($null -eq $topo -or $null -eq $topo.Matrix -or @($topo.Matrix).Count -eq 0) {
         $r = New-Object System.Drawing.Rectangle(0, 0, $PanelWidth, $PanelHeight)
         [System.Windows.Forms.TextRenderer]::DrawText($Gfx, (Get-UiText 'TopoNone'), $script:Fonts.Base, $r, $p.SubText, ([System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, WordBreak'))
@@ -706,15 +770,25 @@ function Draw-GpuUlTopology {
     $gridTop = $sumH + [int](4 * $scale)
     $gridBottom = $PanelHeight - $legendH - [int](4 * $scale)
     $labelH = [int](16 * $scale)
+    $rowLabelW = [int](26 * $scale)
     $cols = $matrix.Count
     $maxTpc = 1
     foreach ($row in $matrix) { if (@($row.Tags).Count -gt $maxTpc) { $maxTpc = @($row.Tags).Count } }
     $gap = [Math]::Max(2, [int](3 * $scale))
-    $cellW = [int][Math]::Min(44 * $scale, ($PanelWidth - $gap * ($cols - 1)) / [double]$cols)
-    $cellH = [int][Math]::Min(18 * $scale, ($gridBottom - $gridTop - $labelH - $gap * ($maxTpc - 1)) / [double]$maxTpc)
+    $cellW = [int][Math]::Min(56 * $scale, ($PanelWidth - $rowLabelW - $gap * ($cols - 1)) / [double]$cols)
+    $cellH = [int][Math]::Min(26 * $scale, ($gridBottom - $gridTop - $labelH - $gap * ($maxTpc - 1)) / [double]$maxTpc)
     if ($cellW -lt 4 -or $cellH -lt 3) { return }
     $gridW = $cols * $cellW + ($cols - 1) * $gap
-    $x0 = [int](($PanelWidth - $gridW) / 2)
+    $x0 = $rowLabelW + [int](($PanelWidth - $rowLabelW - $gridW) / 2)
+    $showTagText = ($cellH -ge [int](14 * $scale) -and $cellW -ge [int](26 * $scale))
+    $cells = New-Object 'System.Collections.Generic.List[object]'
+
+    # TPC row labels (T0..Tn) on the left edge of the grid
+    for ($ti = 0; $ti -lt $maxTpc; $ti++) {
+        $ry = $gridTop + $labelH + $ti * ($cellH + $gap)
+        $rr = New-Object System.Drawing.Rectangle(($x0 - $rowLabelW), $ry, ($rowLabelW - [int](4 * $scale)), $cellH)
+        [System.Windows.Forms.TextRenderer]::DrawText($Gfx, ('T' + $ti), $script:Fonts.Small, $rr, $p.SubText, ([System.Windows.Forms.TextFormatFlags]'Right, VerticalCenter, SingleLine'))
+    }
 
     for ($ci = 0; $ci -lt $cols; $ci++) {
         $row = $matrix[$ci]
@@ -724,11 +798,23 @@ function Draw-GpuUlTopology {
         $tags = @($row.Tags)
         for ($ti = 0; $ti -lt $tags.Count; $ti++) {
             $y = $gridTop + $labelH + $ti * ($cellH + $gap)
-            $br = New-Object System.Drawing.SolidBrush((Get-CellColor -Tag ([string]$tags[$ti])))
+            $tag = [string]$tags[$ti]
+            $br = New-Object System.Drawing.SolidBrush((Get-CellColor -Tag $tag))
             $Gfx.FillRectangle($br, $x, $y, $cellW, $cellH)
             $br.Dispose()
+            if ($showTagText -and $tag -ne 'ON') {
+                $cr = New-Object System.Drawing.Rectangle($x, $y, $cellW, $cellH)
+                [System.Windows.Forms.TextRenderer]::DrawText($Gfx, $tag, $script:Fonts.Small, $cr, [System.Drawing.Color]::White, $centerFlags)
+            }
+            if ($script:TopoHoverKey -eq ('{0}.{1}' -f $row.Gpc, $ti)) {
+                $hp = New-Object System.Drawing.Pen($p.Text, [single][Math]::Max(2.0, 2 * $scale))
+                $Gfx.DrawRectangle($hp, $x, $y, ($cellW - 1), ($cellH - 1))
+                $hp.Dispose()
+            }
+            $cells.Add([pscustomobject]@{ X = $x; Y = $y; W = $cellW; H = $cellH; Gpc = [int]$row.Gpc; Tpc = $ti; Tag = $tag })
         }
     }
+    $script:TopoCells = $cells.ToArray()
 
     $ly = $PanelHeight - $legendH
     $lx = 0
@@ -748,6 +834,136 @@ function Draw-GpuUlTopology {
 $ui.Stepper.Add_Paint({ param($s, $e) try { Draw-GpuUlStepper -Gfx $e.Graphics -PanelWidth $s.ClientSize.Width -PanelHeight $s.ClientSize.Height } catch {} })
 $ui.PnlTel.Add_Paint({ param($s, $e) try { Draw-GpuUlTelemetry -Gfx $e.Graphics -PanelWidth $s.ClientSize.Width -PanelHeight $s.ClientSize.Height } catch {} })
 $ui.PnlTopo.Add_Paint({ param($s, $e) try { Draw-GpuUlTopology -Gfx $e.Graphics -PanelWidth $s.ClientSize.Width -PanelHeight $s.ClientSize.Height } catch {} })
+
+# Core map hover tooltip (GPCx.TPCy + meaning) and click-to-copy
+function Get-GpuUlTopoTipText {
+    param($Cell)
+    $info = Get-GpuUlTpcTagInfo -Tag ([string]$Cell.Tag)
+    $smPer = 2
+    if ($script:Topology -and $script:Topology.PSObject.Properties.Match('SmPerTpc').Count -gt 0 -and [int]$script:Topology.SmPerTpc -gt 0) {
+        $smPer = [int]$script:Topology.SmPerTpc
+    }
+    $lines = @(
+        (Format-GpuUlTpcLabel -Gpc $Cell.Gpc -Tpc $Cell.Tpc -Tag $info.Tag),
+        (Get-UiText $info.DescKey),
+        ((Get-UiText 'TopoSmFmt') -f $smPer),
+        (Get-UiText 'TopoClickCopy')
+    )
+    return ($lines -join "`n")
+}
+
+$ui.PnlTopo.Add_MouseMove({
+    param($s, $e)
+    $cell = Find-GpuUlTopoCell -Cells $script:TopoCells -X $e.X -Y $e.Y
+    $key = if ($null -ne $cell) { ('{0}.{1}' -f $cell.Gpc, $cell.Tpc) } else { '' }
+    if ($key -eq $script:TopoHoverKey) { return }
+    $script:TopoHoverKey = $key
+    if ($null -ne $cell) {
+        $s.Cursor = [System.Windows.Forms.Cursors]::Hand
+        try { $ui.TopoTip.Show((Get-GpuUlTopoTipText -Cell $cell), $s, ($e.X + 14), ($e.Y + 18), 10000) } catch {}
+    } else {
+        $s.Cursor = [System.Windows.Forms.Cursors]::Default
+        try { $ui.TopoTip.Hide($s) } catch {}
+    }
+    $s.Invalidate()
+})
+
+$ui.PnlTopo.Add_MouseLeave({
+    param($s, $e)
+    if ($script:TopoHoverKey) {
+        $script:TopoHoverKey = ''
+        $s.Invalidate()
+    }
+    $s.Cursor = [System.Windows.Forms.Cursors]::Default
+    try { $ui.TopoTip.Hide($s) } catch {}
+})
+
+$ui.PnlTopo.Add_MouseClick({
+    param($s, $e)
+    $cell = Find-GpuUlTopoCell -Cells $script:TopoCells -X $e.X -Y $e.Y
+    if ($null -eq $cell) { return }
+    $label = Format-GpuUlTpcLabel -Gpc $cell.Gpc -Tpc $cell.Tpc -Tag ([string]$cell.Tag)
+    try {
+        [System.Windows.Forms.Clipboard]::SetText($label)
+        Append-GuiLog ((Get-UiText 'TopoCopiedFmt') -f $label)
+    } catch {
+        Append-GuiLog ('[gui] Clipboard error: ' + $_.Exception.Message)
+    }
+})
+
+# Resizable / collapsible log panel
+function Get-GpuUlLogCollapsedHeight {
+    $split = $ui.Split
+    return ([int]$ui.CardLog.Head.Height + [int]$split.Panel2.Padding.Vertical + 4)
+}
+
+function Update-GpuUlLogToggleText {
+    $key = if ($script:LogCollapsed) { 'LogExpandBtn' } else { 'LogCollapseBtn' }
+    $ui.BtnToggleLog.Text = Get-UiText $key
+}
+
+function Set-GpuUlLogCollapsed {
+    param([bool]$Collapsed)
+    $split = $ui.Split
+    $scale = $ui.Form.DeviceDpi / 96.0
+    if ($scale -le 0) { $scale = 1.0 }
+    $collapsedH = Get-GpuUlLogCollapsedHeight
+    if ($script:SplitReady -and $split.Height -gt 0) {
+        if ($Collapsed) {
+            if (-not $script:LogCollapsed -and $split.Panel2.Height -gt ($collapsedH + 8)) {
+                $script:LogExpandedHeight = $split.Panel2.Height
+            }
+            $target = $collapsedH
+        } else {
+            $target = [Math]::Max([int]$script:LogExpandedHeight, [int](170 * $scale))
+        }
+        $dist = Get-GpuUlSplitDistance -TotalHeight $split.Height -SplitterWidth $split.SplitterWidth -BottomHeight $target -Panel1Min $split.Panel1MinSize -Panel2Min $split.Panel2MinSize
+        try { $split.SplitterDistance = $dist } catch {}
+    }
+    $script:LogCollapsed = $Collapsed
+    $ui.CardLog.Body.Visible = (-not $Collapsed)
+    Update-GpuUlLogToggleText
+}
+
+function Initialize-GpuUlSplitLayout {
+    $split = $ui.Split
+    if ($split.Height -le 0) { return }
+    $scale = $ui.Form.DeviceDpi / 96.0
+    if ($scale -le 0) { $scale = 1.0 }
+    $collapsedH = Get-GpuUlLogCollapsedHeight
+    try {
+        $split.Panel2MinSize = $collapsedH
+        $split.Panel1MinSize = [Math]::Min([int](380 * $scale), [Math]::Max(0, $split.Height - $split.SplitterWidth - $collapsedH))
+    } catch {}
+    $script:SplitReady = $true
+    if ($script:LogExpandedHeight -le 0) { $script:LogExpandedHeight = [int](190 * $scale) }
+    Set-GpuUlLogCollapsed -Collapsed $script:LogCollapsed
+}
+
+$ui.Split.Add_SplitterMoved({
+    param($s, $e)
+    if (-not $script:SplitReady) { return }
+    $collapsedH = Get-GpuUlLogCollapsedHeight
+    $isCollapsed = ($s.Panel2.Height -le ($collapsedH + 6))
+    if (-not $isCollapsed) { $script:LogExpandedHeight = $s.Panel2.Height }
+    if ($isCollapsed -ne $script:LogCollapsed) {
+        $script:LogCollapsed = $isCollapsed
+        $ui.CardLog.Body.Visible = (-not $isCollapsed)
+        Update-GpuUlLogToggleText
+    }
+})
+
+$ui.Split.Add_Paint({
+    param($s, $e)
+    try {
+        $r = $s.SplitterRectangle
+        $cx = [int]($r.X + $r.Width / 2)
+        $cy = [int]($r.Y + $r.Height / 2)
+        $br = New-Object System.Drawing.SolidBrush($script:Palette.SubText)
+        foreach ($dx in @(-12, 0, 12)) { $e.Graphics.FillEllipse($br, ($cx + $dx - 2), ($cy - 2), 4, 4) }
+        $br.Dispose()
+    } catch {}
+})
 
 function Invalidate-GpuUlVisuals {
     foreach ($c in @($ui.Stepper, $ui.PnlTel, $ui.PnlTopo)) { $c.Invalidate() }
@@ -801,6 +1017,7 @@ function Apply-GpuUlTheme {
     $ui.CmbAutoRun.BackColor = $p.ButtonBack
     $ui.CmbAutoRun.ForeColor = $p.Text
     $ui.CmbAutoRun.Invalidate()
+    $ui.Split.Invalidate()
     foreach ($ab in @($ui.BtnSmart, $ui.BtnReboot, $ui.BtnUpgrade, $ui.BtnVerify, $ui.BtnStop)) { Update-ActionButtonColor -Button $ab }
 
     $ui.CardLog.Body.BackColor = $p.LogBack
@@ -833,6 +1050,7 @@ function Apply-GpuUlLocalization {
     $ui.BtnCopyLog.Text = Get-UiText 'CopyLogBtn'
     $ui.BtnExportLog.Text = Get-UiText 'ExportLogBtn'
     $ui.BtnClear.Text = Get-UiText 'ClearLogBtn'
+    Update-GpuUlLogToggleText
     $ui.LblKeys['Gpu'].Text = Get-UiText 'LblGpu'
     $ui.LblKeys['Release'].Text = Get-UiText 'LblRelease'
     $ui.LblKeys['Media'].Text = Get-UiText 'LblMedia'
@@ -1147,6 +1365,7 @@ exit `$LASTEXITCODE
             $script:ActiveUac = [pscustomobject]@{ Process = $proc; Log = $uacLog; Wrapper = $uacWrapper; Offset = [long]0 }
             if ($null -ne $script:Poller) { $script:Poller.Paused = $true }
             Set-UiButtonsEnabled -Enabled $false
+            if ($script:LogCollapsed) { Set-GpuUlLogCollapsed -Collapsed $false }
             Append-GuiLog (Get-UiText 'UacRunning')
         } catch {
             Append-GuiLog ("[UAC] Cancelled or failed: $($_.Exception.Message)")
@@ -1162,6 +1381,7 @@ exit `$LASTEXITCODE
         $script:ActiveRunner = $runner
         if ($null -ne $script:Poller) { $script:Poller.Paused = $true }
         Set-UiButtonsEnabled -Enabled $false
+        if ($script:LogCollapsed) { Set-GpuUlLogCollapsed -Collapsed $false }
     } catch {
         Append-GuiLog ("[ERR] Failed to start process: " + $_.Exception.Message)
         $script:ActiveRunner = $null
@@ -1242,6 +1462,7 @@ $telTimer.Add_Tick({
         $parsed = ConvertFrom-NvSmiTelemetry -Text ([string]$poller.LatestOutput) -PreferDeviceId ([string]$script:GuiCfg.targetDeviceId)
         if ($null -ne $parsed) {
             $script:Telemetry = $parsed
+            Add-GpuUlTelemetrySample -History $script:TelHistory -Sample $parsed
             if ($script:TelemetryState -eq 'waiting') { $script:TelemetryState = 'live' }
         }
         $stampUtc = $poller.LastUpdateUtc
@@ -1370,6 +1591,7 @@ $ui.BtnLang.Add_Click({
 })
 $ui.BtnRefresh.Add_Click({ Start-GpuUlBackgroundRefresh })
 $ui.BtnClear.Add_Click({ $ui.TxtLog.Clear() })
+$ui.BtnToggleLog.Add_Click({ Set-GpuUlLogCollapsed -Collapsed (-not $script:LogCollapsed) })
 $ui.BtnCopyLog.Add_Click({
     try {
         if ($ui.TxtLog.TextLength -gt 0) { [System.Windows.Forms.Clipboard]::SetText($ui.TxtLog.Text) }
@@ -1524,6 +1746,14 @@ if ($SmokeTest) {
     $script:Telemetry = ConvertFrom-NvSmiTelemetry -Text '0x270410DE, NVIDIA GeForce RTX 4080, 48, 118.40, 320.00, 2730, 11201, 2240, 16376, 37, 30'
     $script:TelemetryState = 'live'
     $script:TelemetryStamp = '11:05:08'
+    $script:MaxGpuClk = 2805.0
+    $script:MaxMemClk = 11201.0
+    for ($si = 0; $si -lt 30; $si++) {
+        $wave = [Math]::Sin($si / 4.0)
+        $line = ('0x270410DE, NVIDIA GeForce RTX 4080, {0:F0}, {1:F1}, 320.00, {2:F0}, 11201, {3:F0}, 16376, {4:F0}, {5:F0}' -f (44 + 6 * $wave), (90 + 60 * [Math]::Abs($wave)), (2400 + 330 * $wave), (2100 + 200 * $wave), (20 + 30 * [Math]::Abs($wave)), (28 + 6 * $wave))
+        Add-GpuUlTelemetrySample -History $script:TelHistory -Sample (ConvertFrom-NvSmiTelemetry -Text $line)
+    }
+    $histOk = ($script:TelHistory['TempC'].Count -eq 30)
 
     $script:CurrentLang = 'en'
     Apply-GpuUlLocalization
@@ -1543,7 +1773,7 @@ if ($SmokeTest) {
         try {
             Draw-GpuUlStepper -Gfx $gfx -PanelWidth 640 -PanelHeight 44
             Draw-GpuUlTelemetry -Gfx $gfx -PanelWidth 420 -PanelHeight 300
-            Draw-GpuUlTopology -Gfx $gfx -PanelWidth 600 -PanelHeight 160
+            Draw-GpuUlTopology -Gfx $gfx -PanelWidth 600 -PanelHeight 220
         } catch {
             $paintErrors += ("{0}: {1}" -f $mode, $_.Exception.Message)
         } finally {
@@ -1553,6 +1783,25 @@ if ($SmokeTest) {
     }
     $darkBack = (Get-GpuUlThemePalette -Mode 'dark').FormBack
     $lightBack = (Get-GpuUlThemePalette -Mode 'light').FormBack
+
+    # Core map hit-testing + hover text
+    $cellCount = @($script:TopoCells).Count
+    $recCell = @($script:TopoCells | Where-Object { $_.Tag -eq 'REC' })[0]
+    $hitCell = $null
+    $recTip = ''
+    if ($recCell) {
+        $hitCell = Find-GpuUlTopoCell -Cells $script:TopoCells -X ($recCell.X + 1) -Y ($recCell.Y + 1)
+        $recTip = Get-GpuUlTopoTipText -Cell $recCell
+    }
+    $topoOk = ($cellCount -eq 40 -and $null -ne $hitCell -and $hitCell.Gpc -eq 5 -and $hitCell.Tpc -eq 2 -and $recTip -match 'GPC5\.TPC2 \[REC\]')
+
+    # Log collapse state (works before the form is shown; splitter geometry applied once shown).
+    # Control.Visible reports effective visibility (false while the form is hidden), so the
+    # pre-show check uses the collapse state and toggle caption only.
+    Set-GpuUlLogCollapsed -Collapsed $true
+    $collapseOk = ($script:LogCollapsed -and $ui.BtnToggleLog.Text -eq (Get-UiText 'LogExpandBtn'))
+    Set-GpuUlLogCollapsed -Collapsed $false
+    $collapseOk = ($collapseOk -and -not $script:LogCollapsed -and $ui.BtnToggleLog.Text -eq (Get-UiText 'LogCollapseBtn'))
 
     Append-GuiLog '[ERR] sample error line'
     Append-GuiLog '  [PASS] sample pass line'
@@ -1601,6 +1850,9 @@ if ($SmokeTest) {
         $ui.Form.Location = New-Object System.Drawing.Point(20, 20)
         $ui.Form.ShowInTaskbar = $false
         $ui.Form.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+        Initialize-GpuUlSplitLayout
+        $script:TopoHoverKey = '5.2'
         foreach ($mode in @('dark', 'light')) {
             $script:ThemeMode = $mode
             $script:Palette = Get-GpuUlThemePalette -Mode $mode
@@ -1610,6 +1862,24 @@ if ($SmokeTest) {
             $ui.Form.DrawToBitmap($shot, (New-Object System.Drawing.Rectangle(0, 0, $ui.Form.Width, $ui.Form.Height)))
             $shot.Save((Join-Path $SnapshotDir ("gpu-ul-gui-$mode.png")), [System.Drawing.Imaging.ImageFormat]::Png)
             $shot.Dispose()
+        }
+        Set-GpuUlLogCollapsed -Collapsed $true
+        [System.Windows.Forms.Application]::DoEvents()
+        $shownCollapsedH = $ui.Split.Panel2.Height
+        $expectedCollapsedH = Get-GpuUlLogCollapsedHeight
+        $shot = New-Object System.Drawing.Bitmap($ui.Form.Width, $ui.Form.Height)
+        $ui.Form.DrawToBitmap($shot, (New-Object System.Drawing.Rectangle(0, 0, $ui.Form.Width, $ui.Form.Height)))
+        $shot.Save((Join-Path $SnapshotDir 'gpu-ul-gui-log-collapsed.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+        $shot.Dispose()
+        if ($shownCollapsedH -gt ($expectedCollapsedH + 6) -or $ui.CardLog.Body.Visible) {
+            Write-Host ("[smoke] collapsed Panel2={0} expected<={1} bodyVisible={2}" -f $shownCollapsedH, ($expectedCollapsedH + 6), $ui.CardLog.Body.Visible)
+            $collapseOk = $false
+        }
+        Set-GpuUlLogCollapsed -Collapsed $false
+        [System.Windows.Forms.Application]::DoEvents()
+        if ($ui.Split.Panel2.Height -le ($expectedCollapsedH + 6) -or -not $ui.CardLog.Body.Visible) {
+            Write-Host ("[smoke] expanded Panel2={0} bodyVisible={1}" -f $ui.Split.Panel2.Height, $ui.CardLog.Body.Visible)
+            $collapseOk = $false
         }
         $ui.Form.Hide()
     }
@@ -1630,13 +1900,22 @@ if ($SmokeTest) {
     if (-not $logOk) {
         throw "GUI color log smoke test failed"
     }
+    if (-not $histOk) {
+        throw "GUI telemetry history smoke test failed"
+    }
+    if (-not $topoOk) {
+        throw "GUI core map hit-test smoke test failed: cells=$cellCount"
+    }
+    if (-not $collapseOk) {
+        throw "GUI log collapse/expand smoke test failed"
+    }
     if (-not $turingBtnDisabled -or $turingPlan.Stage -ne 'AlreadyUnlocked' -or $turingDotColor.ToArgb() -ne $script:Palette.Ok.ToArgb()) {
         throw "GUI Turing smoke check failed: Stage=$($turingPlan.Stage) BtnAutoTaskDisabled=$turingBtnDisabled"
     }
     if ($pascalPlan.Stage -ne 'ReadOnlyScanOnly' -or -not $pascalRebootDisabled -or -not $pascalTaskDisabled -or -not $pascalAutoRunDisabled) {
         throw "GUI Pascal ReadOnlyScanOnly smoke check failed: Stage=$($pascalPlan.Stage) BtnRebootDisabled=$pascalRebootDisabled BtnAutoTaskDisabled=$pascalTaskDisabled AutoRunDisabled=$pascalAutoRunDisabled"
     }
-    Write-Output "[PASS] GPU-UL WinForms GUI smoke test passed (EN & ZH, dark & light painters, color log, Turing & Pascal ReadOnly awareness)"
+    Write-Output "[PASS] GPU-UL WinForms GUI smoke test passed (EN & ZH, dark & light painters, sparklines, core map hover, log splitter, color log, Turing & Pascal ReadOnly awareness)"
     exit 0
 }
 
@@ -1652,6 +1931,7 @@ $ui.Form.Add_Shown({
     if ($ui.Form.Width -gt $wa.Width -or $ui.Form.Height -gt $wa.Height) {
         $ui.Form.WindowState = 'Maximized'
     }
+    Initialize-GpuUlSplitLayout
     $taskTimer.Start()
     $telTimer.Start()
     Start-GpuUlBackgroundRefresh
